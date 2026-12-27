@@ -105,6 +105,13 @@ function shareOf(o){
   return num(o.shareValue);
 }
 function isCancelled(o){ return o.status === 'cancelled'; }
+function shareSet(o){
+  if(!o) return false;
+  if(o.shareType === 'all') return true;
+  var v = o.shareValue;
+  if(v === '' || v === null || v === undefined) return false;
+  return !isNaN(Number(v));
+}
 
 /* ---------- whatsapp ---------- */
 var WA_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 2a8 8 0 0 1 0 16 8 8 0 0 1-4.1-1.1l-.4-.2-2.7.7.7-2.6-.2-.4A8 8 0 0 1 12 4zm-3 4c-.3 0-.6.1-.8.4-.3.3-.7.8-.7 1.5 0 .8.5 1.6 1.4 2.6 1 1.1 2.2 1.8 3.4 2.1.9.3 1.4.2 1.8 0 .5-.2.8-.6.9-1 .1-.3.1-.6 0-.7l-.2-.2-1.3-.6c-.2-.1-.4-.1-.5.1l-.4.5c-.1.1-.3.2-.5.1-.5-.2-1.1-.6-1.6-1.2-.4-.5-.6-.8-.7-1 0-.2 0-.3.1-.4l.4-.4c.1-.2.2-.3.1-.5l-.5-1.2c-.1-.2-.2-.2-.3-.2h-.5z" fill="currentColor"/></svg>';
@@ -455,7 +462,7 @@ function passFilters(o){
 }
 
 function totals(period){
-  var t = { sales:0, cost:0, deliv:0, pack:0, gross:0, profit:0, share:0, count:0 };
+  var t = { sales:0, cost:0, deliv:0, pack:0, gross:0, profit:0, share:0, count:0, unset:0 };
   S.orders.forEach(function(o){
     if(isCancelled(o)) return;
     if(!inPeriod(o, period)) return;
@@ -467,6 +474,7 @@ function totals(period){
     t.gross += grossOf(o);
     t.profit += profitOf(o);
     t.share += shareOf(o);
+    if(!shareSet(o)) t.unset++;
     t.count++;
   });
   return t;
@@ -487,6 +495,11 @@ function injectSplitUI(){
     sec.innerHTML = '<div class="split-col split-mine"><span>اللي معايا</span><b id="splitMine">0</b></div>'
                   + '<div class="split-col split-shop"><span>اللي للمشتل</span><b id="splitShop">0</b></div>';
     more.insertBefore(sec, table);
+    var note = document.createElement('p');
+    note.className = 'split-note';
+    note.id = 'splitNote';
+    note.hidden = true;
+    more.insertBefore(note, table);
   }
   var cb = document.getElementById('calcBox');
   if(cb && !document.getElementById('calcRest')){
@@ -504,7 +517,7 @@ function injectSplitUI(){
       + '.split-col b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}'
       + '.split-mine b{color:var(--wine)}.split-shop b{color:var(--muted)}'
       + '.split-mine{border-inline-end:1px solid var(--line)}'
-      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'
+      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'+ '.pill-warn{background:#FFF4E0;color:var(--amber);border-color:#F6E0BC;font-weight:800}'+ '.split-note{margin:-4px 2px 10px;font-size:11.5px;font-weight:700;color:var(--amber);text-align:center;line-height:1.5}'
       + '.calc-3{grid-template-columns:1fr 1fr 1fr;gap:6px}'
       + '.calc-3 span{font-size:10.5px;line-height:1.35}.calc-3 b{font-size:15.5px}.calc-3 .calc-hi b{font-size:17px}';
     document.head.appendChild(st);
@@ -590,11 +603,14 @@ function renderList(){
         + '<span class="pill ' + st.c + '">' + st.t + '</span>'
         + (o.payment ? '<span class="pill pill-pay">' + esc(PAY[o.payment] || o.payment) + '</span>' : '')
         + (expOf(o) ? '<span class="pill pill-exp">مصاريف ' + money(expOf(o)) + ' ج</span>' : '')
-        + (o.shareType === 'all'
-            ? '<span class="pill pill-share">معايا ' + money(shareOf(o)) + ' ج · الربح كله</span>'
-              + '<span class="pill pill-shop">للمشتل 0 ج</span>'
-            : '<span class="pill pill-share">معايا ' + money(shareOf(o)) + ' ج</span>'
-              + '<span class="pill pill-shop">للمشتل ' + money(profitOf(o) - shareOf(o)) + ' ج</span>')
+        + (shareSet(o)
+            ? (o.shareType === 'all'
+                ? '<span class="pill pill-share">معايا ' + money(shareOf(o)) + ' ج · الربح كله</span>'
+                  + '<span class="pill pill-shop">للمشتل 0 ج</span>'
+                : '<span class="pill pill-share">معايا ' + money(shareOf(o)) + ' ج</span>'
+                  + '<span class="pill pill-shop">للمشتل ' + money(profitOf(o) - shareOf(o)) + ' ج</span>')
+            : '<span class="pill pill-share">معايا ' + money(profitOf(o)) + ' ج</span>'
+              + '<span class="pill pill-warn">الشير مش محدد</span>')
         + (waNumber(o.phone) ? '<button type="button" class="wa-btn" data-wa="' + esc(o.id) + '" aria-label="واتساب">' + WA_ICON + '<span>واتساب</span></button>' : '')
       + '</div>'
     + '</article>';
@@ -613,6 +629,10 @@ function renderSummary(){
     + row('اللي كسبته انت', money(t.share) + ' ج.م', 'hi')
     + row('اللي فضل للمشتل', money(t.profit - t.share) + ' ج.م', '')
     + row('عدد الطلبات', String(t.count), '');
+  if($('splitNote')){
+    $('splitNote').textContent = t.unset ? (t.unset + ' طلبات محتاجة شير — من غير ما تحدد الشير، الربح كله بيتحسبلك') : '';
+    $('splitNote').hidden = !t.unset;
+  }
   if($('splitMine')) $('splitMine').textContent = money(t.share) + ' ج.م';
   if($('splitShop')) $('splitShop').textContent = money(t.profit - t.share) + ' ج.م';
 
@@ -750,7 +770,10 @@ function calcPreview(){
             : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
   $('calcProfit').textContent = money(profit) + ' ج';
   $('calcShare').textContent = money(share) + ' ج';
-  if($('calcRest')) $('calcRest').textContent = money(profit - share) + ' ج';
+  if($('calcRest')){
+    var set = (S.shareType === 'all') || (String(sv).trim() !== '' && !isNaN(Number(sv)));
+    $('calcRest').textContent = set ? (money(profit - share) + ' ج') : 'مش محدد';
+  }
   var note = $('calcNote');
   if(note){
     if(exp > 0){
@@ -1024,7 +1047,7 @@ function boot(){
   setOnline(navigator.onLine !== false);
 
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('./sw.js?v=9').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=10').catch(function(){});
   }
 
   if(S.code){
