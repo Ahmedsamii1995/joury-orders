@@ -1,7 +1,7 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
-var BUILD = 'الإصدار 8 — 28/12 01:10';
+var BUILD = 'الإصدار 9 — 28/12 01:30';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
@@ -26,17 +26,48 @@ function rememberArea(a){
   a = String(a || '').trim();
   if(!a) return;
   var c = customAreas();
-  if(AREAS.indexOf(a) < 0 && c.indexOf(a) < 0){ c.push(a); saveJSON('jf_areas', c); }
+  var k = areaKey(a);
+  var known = AREAS.concat(c).some(function(x){ return areaKey(x) === k; });
+  if(!known){ c.push(a); saveJSON('jf_areas', c); }
 }
 function allAreas(){
-  var set = AREAS.slice();
-  customAreas().forEach(function(a){ if(a && set.indexOf(a) < 0) set.push(a); });
-  S.orders.forEach(function(o){ var a = String(o.area || '').trim(); if(a && set.indexOf(a) < 0) set.push(a); });
-  return set;
+  var out = [], seen = {};
+  function add(a){
+    a = String(a || '').trim();
+    if(!a) return;
+    var k = areaKey(a);
+    if(!k || seen[k]) return;
+    seen[k] = 1;
+    out.push(a);
+  }
+  AREAS.forEach(add);
+  customAreas().forEach(add);
+  S.orders.forEach(function(o){ add(areaOf(o)); });
+  return out;
 }
 function areaOf(o){
   var a = String(o.area || '').trim();
   return AREA_RENAMES[a] || a;
+}
+function areaKey(a){
+  return String(a || '')
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[\u0623\u0625\u0622\u0627]/g, '\u0627')
+    .replace(/[\u0629\u0647]/g, '\u0647')
+    .replace(/[\u0649\u064A]/g, '\u064A')
+    .replace(/\s+/g, '')
+    .trim();
+}
+function canonArea(a){
+  var k = areaKey(a);
+  if(!k) return '';
+  var list = AREAS.concat(customAreas());
+  for(var i=0;i<list.length;i++){ if(areaKey(list[i]) === k) return list[i]; }
+  for(var j=0;j<S.orders.length;j++){
+    var x = areaOf(S.orders[j]);
+    if(x && areaKey(x) === k) return x;
+  }
+  return String(a).trim();
 }
 
 var S = {
@@ -457,7 +488,7 @@ function passFilters(o){
   if(S.area){
     var a = areaOf(o);
     if(S.area === '__none'){ if(a) return false; }
-    else if(a !== S.area) return false;
+    else if(areaKey(a) !== areaKey(S.area)) return false;
   }
   return true;
 }
@@ -565,7 +596,15 @@ function fillAreaFilter(){
   if(hasNone) opts.push('<option value="__none">' + NONE_AREA + '</option>');
   sel.innerHTML = opts.join('');
   sel.value = S.area;
-  if(sel.value !== S.area){ S.area = ''; sel.value = ''; }
+  if(sel.value !== S.area && S.area !== '__none'){
+    var want = areaKey(S.area), fixed = '';
+    for(var i=0;i<sel.options.length;i++){
+      if(areaKey(sel.options[i].value) === want){ fixed = sel.options[i].value; break; }
+    }
+    if(fixed){ S.area = fixed; sel.value = fixed; }
+    else { S.area = ''; sel.value = ''; }
+  }
+  if(S.area === '__none') sel.value = '__none';
   var st = $('statusFilter');
   if(st) st.value = S.status;
 }
@@ -673,8 +712,9 @@ function renderSummary(){
   S.orders.forEach(function(o){
     if(isCancelled(o)) return;
     if(!inPeriod(o, S.period2)) return;
-    var k = areaOf(o) || NONE_AREA;
-    if(!byArea[k]) byArea[k] = { area:k, n:0, sales:0, cost:0, exp:0, profit:0 };
+    var raw = areaOf(o);
+    var k = raw ? areaKey(raw) : NONE_AREA;
+    if(!byArea[k]) byArea[k] = { area: raw ? canonArea(raw) : NONE_AREA, n:0, sales:0, cost:0, exp:0, profit:0 };
     byArea[k].n++;
     byArea[k].sales += num(o.amount);
     byArea[k].cost += num(o.cost);
@@ -840,6 +880,7 @@ function saveOrder(ev){
   var amount = num($('f_amount').value);
   if(!amount){ toast('اكتب المبلغ الأول'); $('f_amount').focus(); return; }
   var o = formOrder();
+  o.area = canonArea(o.area);
   rememberArea(o.area);
   var wasEdit = !!S.editing;
 
@@ -935,22 +976,28 @@ function doInstall(){
 
 /* ---------- wiring ---------- */
 function wire(){
-  $('sheetOk').onclick = function(){
+  function tap(id, fn){ var e = $(id); if(e) e.onclick = fn; }
+  function on(id, ev, fn){ var e = $(id); if(e) e.addEventListener(ev, fn); }
+
+  tap('sheetOk', function(){
     var inp = $('sheetInput');
     if(!inp.hidden){ sheetClose((inp.value || '').trim() || null); }
     else sheetClose(true);
-  };
-  $('sheetCancel').onclick = function(){ sheetClose(inp_val()); };
-  $('sheetInput').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('sheetOk').click(); });
-  document.querySelector('[data-sheet="cancel"]').onclick = function(){ sheetClose(inp_val()); };
-  $('gateSetupBtn').onclick = gateSetup;
-  $('gateEnterBtn').onclick = gateEnter;
-  $('gateCode').addEventListener('keydown', function(e){ if(e.key === 'Enter') gateEnter(); });
-  $('gateNew2').addEventListener('keydown', function(e){ if(e.key === 'Enter') gateSetup(); });
+  });
+  tap('sheetCancel', function(){ sheetClose(inp_val()); });
+  var sheetInput = $('sheetInput');
+  if(sheetInput) sheetInput.addEventListener('keydown', function(e){ if(e.key === 'Enter') $('sheetOk').click(); });
+  var sheetBack = document.querySelector('[data-sheet="cancel"]');
+  if(sheetBack) sheetBack.onclick = function(){ sheetClose(inp_val()); };
 
-  $('syncBtn').onclick = function(){ refresh(); toast('بيحدّث…', 1200); };
-  $('installBtnTop').onclick = doInstall;
-  $('installBtn').onclick = doInstall;
+  tap('gateSetupBtn', gateSetup);
+  tap('gateEnterBtn', gateEnter);
+  on('gateCode', 'keydown', function(e){ if(e.key === 'Enter') gateEnter(); });
+  on('gateNew2', 'keydown', function(e){ if(e.key === 'Enter') gateSetup(); });
+
+  tap('syncBtn', function(){ refresh(); toast('بيحدّث…', 1200); });
+  tap('installBtnTop', doInstall);
+  tap('installBtn', doInstall);
 
   document.querySelectorAll('.tab').forEach(function(b){
     b.onclick = function(){
@@ -959,40 +1006,36 @@ function wire(){
     };
   });
 
-  $('periodSeg').onclick = function(e){
-    var b = e.target.closest('[data-period]');
-    if(!b) return;
-    S.period = b.dataset.period;
-    render();
-  };
-  $('periodSeg2').onclick = function(e){
-    var b = e.target.closest('[data-period]');
-    if(!b) return;
-    S.period2 = b.dataset.period;
-    render();
-  };
+  function segHandler(id, key){
+    var el = $(id);
+    if(!el) return;
+    el.onclick = function(e){
+      var b = e.target.closest('[data-period]');
+      if(!b) return;
+      S[key] = b.dataset.period;
+      render();
+    };
+  }
+  segHandler('periodSeg', 'period');
+  segHandler('periodSeg2', 'period2');
 
-  $('addAreaBtn').onclick = addAreaFlow;
-  $('areaFilter').onchange = function(e){
-    S.area = e.target.value || '';
-    render();
-  };
-  $('statusFilter').onchange = function(e){
-    S.status = e.target.value || '';
-    render();
-  };
-  $('f_area').onchange = function(){
+  tap('addAreaBtn', addAreaFlow);
+  var af = $('areaFilter');
+  if(af) af.onchange = function(e){ S.area = e.target.value || ''; render(); };
+  var sf = $('statusFilter');
+  if(sf) sf.onchange = function(e){ S.status = e.target.value || ''; render(); };
+  var fa = $('f_area');
+  if(fa) fa.onchange = function(){
     var other = $('f_areaOther');
-    if($('f_area').value === '__other'){ other.hidden = false; other.focus(); }
+    if(!other) return;
+    if(fa.value === '__other'){ other.hidden = false; other.focus(); }
     else { other.hidden = true; other.value = ''; }
   };
 
-  $('search').addEventListener('input', function(e){
-    S.search = e.target.value || '';
-    renderList();
-  });
+  on('search', 'input', function(e){ S.search = e.target.value || ''; renderList(); });
 
-  $('list').onclick = function(e){
+  var list = $('list');
+  if(list) list.onclick = function(e){
     var wa = e.target.closest('[data-wa]');
     if(wa){ e.preventDefault(); openWa(wa.dataset.wa); return; }
     var card = e.target.closest('.order');
@@ -1001,44 +1044,48 @@ function wire(){
     if(o) openForm(o);
   };
 
-  $('shareSeg').onclick = function(e){
+  var shareSeg = $('shareSeg');
+  if(shareSeg) shareSeg.onclick = function(e){
     var b = e.target.closest('[data-share]');
     if(!b) return;
     S.shareType = b.dataset.share;
     syncChips();
     calcPreview();
   };
-  $('payChips').onclick = function(e){
+  var payChips = $('payChips');
+  if(payChips) payChips.onclick = function(e){
     var b = e.target.closest('[data-pay]');
     if(!b) return;
     S.pay = (S.pay === b.dataset.pay) ? '' : b.dataset.pay;
     syncChips();
   };
-  $('statusChips').onclick = function(e){
+  var statusChips = $('statusChips');
+  if(statusChips) statusChips.onclick = function(e){
     var b = e.target.closest('[data-status]');
     if(!b) return;
     S.formStatus = b.dataset.status;
     syncChips();
   };
 
-  $('waMsgs').onclick = function(e){
+  var waMsgs = $('waMsgs');
+  if(waMsgs) waMsgs.onclick = function(e){
     var b = e.target.closest('[data-wa-i]');
     if(!b) return;
     sendWa(Number(b.dataset.waI));
   };
-  $('waCancel').onclick = closeWa;
-  $('waBack').onclick = closeWa;
+  tap('waCancel', closeWa);
+  tap('waBack', closeWa);
 
   ['f_amount','f_cost','f_delivery','f_pack','f_share'].forEach(function(id){
-    $(id).addEventListener('input', calcPreview);
+    on(id, 'input', calcPreview);
   });
 
-  $('orderForm').addEventListener('submit', saveOrder);
-  $('cancelBtn').onclick = function(){ showView('list'); };
-  $('deleteBtn').onclick = deleteOrder;
-  $('exportBtn').onclick = exportCSV;
+  on('orderForm', 'submit', saveOrder);
+  tap('cancelBtn', function(){ showView('list'); });
+  tap('deleteBtn', deleteOrder);
+  tap('exportBtn', exportCSV);
 
-  $('changeCodeBtn').onclick = function(){
+  tap('changeCodeBtn', function(){
     askText('اكتب الكود الحالي', 'الكود الحالي').then(function(cur){
       if(!cur) return;
       askText('الكود الجديد (٤ أرقام على الأقل)', 'الكود الجديد').then(function(next){
@@ -1051,13 +1098,13 @@ function wire(){
         }).catch(function(){ toast('مفيش نت — جرب لما النت يرجع'); });
       });
     });
-  };
+  });
 
-  $('logoutBtn').onclick = function(){
+  tap('logoutBtn', function(){
     askConfirm('تخرج من التطبيق؟ الكود هيتشال من الموبايل ده بس، والبيانات على الشيت.', 'خروج').then(function(yes){
       if(yes) logout();
     });
-  };
+  });
 
   window.addEventListener('online', function(){ setOnline(true); refresh(); flushQueue(); });
   window.addEventListener('offline', function(){ setOnline(false); });
