@@ -86,6 +86,7 @@
         <option value="cancelled">ملغي</option>
       </select>
     </div>
+    <button type="button" id="addAreaBtn" class="add-area-btn">+ ضيف منطقة جديدة</button>
 
     <section class="stats" id="stats">
       <div class="stat">
@@ -136,6 +137,13 @@
         </label>
       </div>
 
+      <div class="field field-area">
+        <span class="label">المنطقة</span>
+        <select id="f_area" name="area" class="select"></select>
+        <input id="f_areaOther" type="text" placeholder="اكتب اسم المنطقة الجديدة" hidden>
+        <p class="hint">اختار منطقة التوصيل. مش لاقيها؟ اختار «منطقة تانية…» واكتب اسمها.</p>
+      </div>
+
       <label class="field">
         <span class="label">المنتج</span>
         <input id="f_product" name="product" type="text" placeholder="مثال: بوكيه ١٠٠ ورد طبيعي">
@@ -183,17 +191,10 @@
       </div>
       <p class="calc-note" id="calcNote" hidden></p>
 
-      <div class="row2">
-        <label class="field">
-          <span class="label">تاريخ التسليم</span>
-          <input id="f_deliveryDate" name="deliveryDate" type="date">
-        </label>
-        <label class="field">
-          <span class="label">المنطقة</span>
-          <select id="f_area" name="area" class="select"></select>
-          <input id="f_areaOther" type="text" placeholder="اكتب اسم المنطقة" hidden>
-        </label>
-      </div>
+      <label class="field">
+        <span class="label">تاريخ التسليم</span>
+        <input id="f_deliveryDate" name="deliveryDate" type="date">
+      </label>
 
       <div class="field">
         <span class="label">طريقة الدفع</span>

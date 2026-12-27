@@ -14,9 +14,10 @@ var STATUS = {
 };
 var PAY = { cash:'كاش عند التسليم', instapay:'إنستاباي' };
 
-var AREAS = ['مصر الجديدة','مدينة نصر','المعادي','وسط البلد','الزمالك','المهندسين','الشيخ زايد','٦ أكتوبر',
-             'التجمع','الرحاب','مدينة الشروق','حلوان','شبرا','العبور','المقطم','شبرا الخيمة',
-             'حدائق الأهرام','فيصل','الدقي','العجوزة'];
+var AREAS = ['مدينة نصر','المعادي','التجمع الخامس','مصر الجديدة','وسط البلد','الزمالك','المهندسين',
+             'الشيخ زايد','٦ أكتوبر','الرحاب','مدينة الشروق','حلوان','شبرا','العبور','المقطم',
+             'شبرا الخيمة','حدائق الأهرام','فيصل','الدقي','العجوزة'];
+var AREA_RENAMES = { 'التجمع': 'التجمع الخامس' };
 var NONE_AREA = 'غير محدد';
 
 function customAreas(){ return readJSON('jf_areas', []); }
@@ -32,7 +33,10 @@ function allAreas(){
   S.orders.forEach(function(o){ var a = String(o.area || '').trim(); if(a && set.indexOf(a) < 0) set.push(a); });
   return set;
 }
-function areaOf(o){ return String(o.area || '').trim(); }
+function areaOf(o){
+  var a = String(o.area || '').trim();
+  return AREA_RENAMES[a] || a;
+}
 
 var S = {
   code: localStorage.getItem(K.code) || '',
@@ -217,6 +221,22 @@ function askConfirm(text, okLabel){
 function askText(text, placeholder){
   return sheetOpen({ text: text, ok: 'حفظ', cancel: 'إلغاء', input: true, password: true, placeholder: placeholder || '' })
     .then(function(v){ return v; });
+}
+function askTextPlain(text, placeholder){
+  return sheetOpen({ text: text, ok: 'حفظ', cancel: 'إلغاء', input: true, password: false, placeholder: placeholder || '' })
+    .then(function(v){ return v; });
+}
+
+/* add an area without opening an order */
+function addAreaFlow(){
+  askTextPlain('اسم المنطقة الجديدة', 'مثال: المنصورة').then(function(name){
+    name = String(name || '').trim();
+    if(!name) return;
+    rememberArea(name);
+    S.area = name;
+    render();
+    toast('المنطقة اتضافت ✓');
+  });
 }
 
 /* ---------- api ---------- */
@@ -861,6 +881,7 @@ function wire(){
     render();
   };
 
+  $('addAreaBtn').onclick = addAreaFlow;
   $('areaFilter').onchange = function(e){
     S.area = e.target.value || '';
     render();

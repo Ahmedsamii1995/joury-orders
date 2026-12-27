@@ -1,4 +1,4 @@
-const CACHE = 'joury-orders-v6';
+const CACHE = 'joury-orders-v7';
 const SHELL = [
   './',
   './index.html',

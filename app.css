@@ -328,3 +328,13 @@ a{color:var(--wine)}
 
 /* ---------- calc note ---------- */
 .calc-note{margin:6px 2px 0;font-size:11.5px;color:var(--muted);font-weight:600;text-align:center}
+
+/* ---------- add area from the filter ---------- */
+.add-area-btn{
+  display:block;width:100%;margin:-2px 0 10px;height:38px;border-radius:12px;
+  border:1.5px dashed var(--sand);background:var(--white);color:var(--wine);
+  font-family:inherit;font-size:13px;font-weight:800;cursor:pointer;
+}
+.add-area-btn:active{background:var(--cream);border-color:var(--pink)}
+.field-area .select{margin-bottom:0}
+.field-area input[type=text]{margin-top:8px}
