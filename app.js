@@ -1,0 +1,691 @@
+/* Joury Flower — دفتر الطلبات
+   Static app + Google Sheet (through the Apps Script web app). */
+
+var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
+var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
+
+var K = { code:'jf_code', orders:'jf_orders', queue:'jf_queue', synced:'jf_synced' };
+
+var STATUS = {
+  new:{ t:'جديد', c:'pill-new' },
+  out:{ t:'خرج للتوصيل', c:'pill-out' },
+  delivered:{ t:'اتسلّم', c:'pill-delivered' },
+  cancelled:{ t:'ملغي', c:'pill-cancelled' }
+};
+var PAY = { cash:'كاش عند التسليم', instapay:'إنستاباي' };
+
+var S = {
+  code: localStorage.getItem(K.code) || '',
+  orders: readJSON(K.orders, []),
+  queue: readJSON(K.queue, []),
+  syncedAt: Number(localStorage.getItem(K.synced) || 0),
+  online: navigator.onLine !== false,
+  period: 'day',
+  period2: 'day',
+  search: '',
+  editing: null,
+  shareType: 'pct',
+  pay: '',
+  status: 'new',
+  installEvt: null,
+  busy: false
+};
+
+/* ---------- tiny helpers ---------- */
+function $(id){ return document.getElementById(id); }
+function readJSON(k, d){ try{ var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }catch(e){ return d; } }
+function saveJSON(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function pad(n){ return String(n).padStart(2,'0'); }
+function isoDate(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function todayISO(){ return isoDate(new Date()); }
+function parseDay(s){
+  if(!s) return null;
+  s = String(s);
+  var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if(m) return new Date(+m[1], +m[2]-1, +m[3]);
+  var d = new Date(s);
+  return isNaN(d) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+function num(v){ var n = Number(v); return isNaN(n) ? 0 : n; }
+function money(n){
+  var v = Math.round(num(n));
+  return v.toLocaleString('en-US');
+}
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c];
+  });
+}
+function uid(){ return 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2,5); }
+
+function profitOf(o){ return num(o.amount) - num(o.cost); }
+function shareOf(o){
+  var p = profitOf(o);
+  if(o.shareValue === '' || o.shareValue == null) return p;
+  if((o.shareType || 'pct') === 'pct') return p * num(o.shareValue) / 100;
+  return num(o.shareValue);
+}
+function isCancelled(o){ return o.status === 'cancelled'; }
+
+function toast(msg, ms){
+  var t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(function(){ t.hidden = true; }, ms || 2400);
+}
+
+/* ---------- api ---------- */
+function api(payload, timeoutMs){
+  var ctrl = new AbortController();
+  var timer = setTimeout(function(){ ctrl.abort(); }, timeoutMs || 20000);
+  return fetch(API, {
+    method:'POST',
+    headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    signal: ctrl.signal,
+    cache:'no-store'
+  }).then(function(res){
+    if(!res.ok) throw new Error('http ' + res.status);
+    return res.json();
+  }).finally(function(){ clearTimeout(timer); });
+}
+
+function setOnline(ok){
+  S.online = !!ok;
+  var dot = $('syncDot');
+  dot.className = 'dot ' + (ok ? 'ok' : 'off');
+  var bar = $('offlineBar');
+  if(ok){
+    bar.hidden = true;
+  }else{
+    var n = S.queue.length;
+    bar.textContent = n
+      ? 'مفيش نت — ' + n + ' تغيير مستني المزامنة، ومحفوظ على الموبايل.'
+      : 'مفيش نت — الشغل محفوظ على الموبايل وهيتزامن لوحده لما النت يرجع.';
+    bar.hidden = false;
+  }
+}
+
+/* ---------- gate ---------- */
+function showGate(mode, err){
+  $('app').hidden = true;
+  $('gate').hidden = false;
+  $('gateSetup').hidden = mode !== 'setup';
+  $('gateEnter').hidden = mode !== 'enter';
+  $('gateErr').textContent = err || '';
+  setTimeout(function(){
+    var el = mode === 'setup' ? $('gateNew') : $('gateCode');
+    if(el) el.focus();
+  }, 120);
+}
+
+function hideGate(){
+  $('gate').hidden = true;
+  $('app').hidden = false;
+}
+
+function startWithCode(code){
+  S.code = code;
+  localStorage.setItem(K.code, code);
+  hideGate();
+  render();
+  refresh();
+  flushQueue();
+}
+
+function gateSetup(){
+  var a = ($('gateNew').value || '').trim();
+  var b = ($('gateNew2').value || '').trim();
+  if(a.length < 4) return ($('gateErr').textContent = 'الكود لازم ٤ أرقام على الأقل');
+  if(a !== b) return ($('gateErr').textContent = 'الكودين مش زي بعض');
+  $('gateErr').textContent = '...';
+  api({ action:'setcode', code:a }).then(function(r){
+    if(r.ok){ toast('الكود اتسجل'); startWithCode(a); }
+    else if(r.error === 'already_set'){ $('gateErr').textContent = 'في كود متسجل قبل كده — اكتبه في خانة الدخول'; showGate('enter'); }
+    else if(r.error === 'short'){ $('gateErr').textContent = 'الكود قصير'; }
+    else { $('gateErr').textContent = 'مش عارف أحفظ الكود دلوقتي، جرب تاني'; }
+  }).catch(function(){
+    $('gateErr').textContent = 'مفيش اتصال — جرب تاني والنت شغال';
+  });
+}
+
+function gateEnter(){
+  var v = ($('gateCode').value || '').trim();
+  if(!v) return;
+  $('gateErr').textContent = '...';
+  api({ action:'list', code:v }).then(function(r){
+    if(r.ok){ $('gateCode').value = ''; startWithCode(v); }
+    else if(r.error === 'bad_code'){ $('gateErr').textContent = 'الكود غلط'; }
+    else if(r.error === 'setup'){ showGate('setup'); }
+    else { $('gateErr').textContent = 'مش عارف أدخل دلوقتي'; }
+  }).catch(function(){
+    $('gateErr').textContent = 'مفيش اتصال — جرب تاني والنت شغال';
+  });
+}
+
+function logout(){
+  localStorage.removeItem(K.code);
+  S.code = '';
+  showGate('enter');
+}
+
+/* ---------- data ---------- */
+function refresh(){
+  if(!S.code) return;
+  if(S.busy) return;
+  S.busy = true;
+  api({ action:'list', code:S.code }).then(function(r){
+    S.busy = false;
+    if(r.ok){
+      S.orders = (r.orders || []).map(normalise);
+      saveJSON(K.orders, S.orders);
+      S.syncedAt = Date.now();
+      localStorage.setItem(K.synced, String(S.syncedAt));
+      setOnline(true);
+      render();
+      flushQueue();
+    }else if(r.error === 'bad_code' || r.error === 'setup'){
+      showGate(r.error === 'setup' ? 'setup' : 'enter', r.error === 'setup' ? '' : 'الكود اتغير — اكتب الكود الجديد');
+    }else{
+      setOnline(false);
+    }
+  }).catch(function(){
+    S.busy = false;
+    setOnline(false);
+  });
+}
+
+function normalise(o){
+  return {
+    id: String(o.id || uid()),
+    date: String(o.date || todayISO()).slice(0,10),
+    customer: o.customer || '',
+    phone: o.phone || '',
+    product: o.product || '',
+    amount: num(o.amount),
+    cost: num(o.cost),
+    shareType: o.shareType === 'fixed' ? 'fixed' : 'pct',
+    shareValue: (o.shareValue === '' || o.shareValue == null) ? '' : num(o.shareValue),
+    deliveryDate: (o.deliveryDate || '').slice(0,10),
+    area: o.area || '',
+    payment: o.payment || '',
+    status: STATUS[o.status] ? o.status : 'new',
+    notes: o.notes || '',
+    createdAt: o.createdAt || '',
+    updatedAt: o.updatedAt || ''
+  };
+}
+
+function cacheAll(){
+  saveJSON(K.orders, S.orders);
+  saveJSON(K.queue, S.queue);
+  localStorage.setItem(K.synced, String(S.syncedAt || 0));
+}
+
+/* ---------- queue / sync ---------- */
+function enqueue(item){
+  S.queue.push(item);
+  cacheAll();
+  setOnline(navigator.onLine !== false);
+  flushQueue();
+}
+
+function flushQueue(){
+  if(!S.code || !S.queue.length) return;
+  if(navigator.onLine === false) { setOnline(false); return; }
+  var item = S.queue[0];
+  var payload;
+  if(item.type === 'add') payload = { action:'add', code:S.code, order:item.order };
+  else if(item.type === 'update') payload = { action:'update', code:S.code, order:item.order };
+  else payload = { action:'delete', code:S.code, id:item.id };
+
+  api(payload, 25000).then(function(r){
+    if(r.ok){
+      if(item.type === 'add' && r.order && r.order.id && r.order.id !== item.order.id){
+        var o = S.orders.find(function(x){ return x.id === item.order.id; });
+        if(o) o.id = r.order.id;
+        if(item.order) item.order.id = r.order.id;
+      }
+      S.queue.shift();
+      S.syncedAt = Date.now();
+      cacheAll();
+      setOnline(true);
+      render();
+      if(S.queue.length) setTimeout(flushQueue, 60);
+      else toast('اتزامن ✓');
+    }else if(r.error === 'bad_code' || r.error === 'setup'){
+      showGate(r.error === 'setup' ? 'setup' : 'enter', 'الكود اتغير — اكتب الكود الجديد');
+    }else{
+      setOnline(false);
+    }
+  }).catch(function(){
+    setOnline(false);
+  });
+}
+
+/* ---------- stats ---------- */
+function inPeriod(o, period){
+  var d = parseDay(o.date);
+  if(!d) return false;
+  var now = new Date();
+  var t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if(period === 'day') return d.getTime() === t0.getTime();
+  if(period === 'week'){
+    var from = new Date(t0.getTime() - 6 * 86400000);
+    return d >= from && d <= t0;
+  }
+  return d.getFullYear() === t0.getFullYear() && d.getMonth() === t0.getMonth();
+}
+
+function totals(period){
+  var t = { sales:0, cost:0, share:0, count:0 };
+  S.orders.forEach(function(o){
+    if(isCancelled(o)) return;
+    if(!inPeriod(o, period)) return;
+    t.sales += num(o.amount);
+    t.cost += num(o.cost);
+    t.share += shareOf(o);
+    t.count++;
+  });
+  return t;
+}
+
+function openCount(){
+  return S.orders.filter(function(o){ return o.status === 'new' || o.status === 'out'; }).length;
+}
+
+/* ---------- render ---------- */
+function render(){
+  var t = totals(S.period);
+  $('statSales').innerHTML = money(t.sales) + '<small>ج.م</small>';
+  $('statCost').innerHTML = money(t.cost) + '<small>ج.م</small>';
+  $('statShare').innerHTML = money(t.share) + '<small>ج.م</small>';
+  $('openCount').textContent = 'طلبات مفتوحة: ' + openCount();
+  $('ordersCount').textContent = t.count + ' طلب في الفترة';
+
+  document.querySelectorAll('#periodSeg .seg-btn').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.period === S.period);
+  });
+  document.querySelectorAll('#periodSeg2 .seg-btn').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.period === S.period2);
+  });
+
+  renderList();
+  renderSummary();
+  setOnline(S.online && navigator.onLine !== false);
+}
+
+function renderList(){
+  var q = S.search.trim().toLowerCase();
+  var rows = S.orders.slice().sort(function(a,b){
+    var da = parseDay(a.date), db = parseDay(b.date);
+    var ta = da ? da.getTime() : 0, tb = db ? db.getTime() : 0;
+    if(ta !== tb) return tb - ta;
+    return String(b.createdAt).localeCompare(String(a.createdAt));
+  });
+  if(q){
+    rows = rows.filter(function(o){
+      return (o.customer || '').toLowerCase().indexOf(q) > -1
+          || String(o.phone || '').indexOf(q) > -1
+          || (o.product || '').toLowerCase().indexOf(q) > -1;
+    });
+  }
+
+  if(!rows.length){
+    $('list').innerHTML = '<div class="empty">' + (q
+      ? 'مفيش نتايج للبحث ده.'
+      : 'لسه مفيش طلبات مسجلة.<br>اضغط «طلب جديد» تحت وابدأ سجّل أول طلب.') + '</div>';
+    return;
+  }
+
+  $('list').innerHTML = rows.map(function(o){
+    var st = STATUS[o.status] || STATUS.new;
+    var bits = [];
+    if(o.product) bits.push('<span>' + esc(o.product) + '</span>');
+    if(o.area) bits.push('<span>' + esc(o.area) + '</span>');
+    if(o.deliveryDate) bits.push('<span>تسليم ' + esc(fmtDay(o.deliveryDate)) + '</span>');
+    bits.push('<span class="sep">·</span><span>' + esc(fmtDay(o.date)) + '</span>');
+
+    return '<article class="order' + (o.status === 'cancelled' ? ' cancelled' : '') + '" data-id="' + esc(o.id) + '">'
+      + '<div class="order-top">'
+        + '<span class="o-name">' + esc(o.customer || 'بدون اسم') + '</span>'
+        + '<span class="o-amount">' + money(o.amount) + ' ج</span>'
+      + '</div>'
+      + '<div class="o-sub">' + bits.join(' ') + '</div>'
+      + '<div class="o-chips">'
+        + '<span class="pill ' + st.c + '">' + st.t + '</span>'
+        + (o.payment ? '<span class="pill pill-pay">' + esc(PAY[o.payment] || o.payment) + '</span>' : '')
+        + '<span class="pill pill-share">شيرك ' + money(shareOf(o)) + ' ج</span>'
+      + '</div>'
+    + '</article>';
+  }).join('');
+}
+
+function renderSummary(){
+  var t = totals(S.period2);
+  $('sumTable').innerHTML = ''
+    + row('المبيعات', money(t.sales) + ' ج.م', '')
+    + row('التكلفة', money(t.cost) + ' ج.م', '')
+    + row('الربح', money(t.sales - t.cost) + ' ج.م', '')
+    + row('شيرك', money(t.share) + ' ج.م', 'hi')
+    + row('عدد الطلبات', String(t.count), '');
+
+  var counts = { new:0, out:0, delivered:0, cancelled:0 };
+  S.orders.forEach(function(o){ counts[o.status] = (counts[o.status] || 0) + 1; });
+  $('statusBreakdown').innerHTML = ['new','out','delivered','cancelled'].map(function(k){
+    return '<div class="status-row"><span class="pill ' + STATUS[k].c + '">' + STATUS[k].t + '</span><b>' + counts[k] + '</b></div>';
+  }).join('');
+
+  var when = S.syncedAt ? new Date(S.syncedAt) : null;
+  var stamp = when ? (pad(when.getDate()) + '/' + pad(when.getMonth()+1) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes())) : 'لسه';
+  $('syncInfo').textContent = 'آخر مزامنة: ' + stamp
+    + (S.queue.length ? ' · ' + S.queue.length + ' تغيير مستني' : ' · كله متزامن');
+  $('sheetLink').href = SHEET_URL;
+}
+
+function row(label, value, cls){
+  return '<div class="tr"><span class="th">' + label + '</span><span class="tv ' + cls + '">' + value + '</span></div>';
+}
+
+function fmtDay(s){
+  var d = parseDay(s);
+  if(!d) return s || '';
+  return pad(d.getDate()) + '/' + pad(d.getMonth()+1);
+}
+
+/* ---------- views ---------- */
+function showView(name){
+  ['list','form','more'].forEach(function(v){
+    $('view-' + v).hidden = (v !== name);
+  });
+  document.querySelectorAll('.tab').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.tab === name);
+  });
+  window.scrollTo(0,0);
+}
+
+/* ---------- form ---------- */
+function blankOrder(){
+  return normalise({ id:uid(), date:todayISO(), status:'new', shareType:'pct', shareValue:'' });
+}
+
+function openForm(order){
+  S.editing = order || null;
+  var o = order || blankOrder();
+  $('formTitle').textContent = order ? 'تعديل طلب' : 'طلب جديد';
+  $('f_date').value = o.date || todayISO();
+  $('f_customer').value = o.customer || '';
+  $('f_phone').value = o.phone || '';
+  $('f_product').value = o.product || '';
+  $('f_amount').value = o.amount ? o.amount : '';
+  $('f_cost').value = o.cost ? o.cost : '';
+  $('f_share').value = (o.shareValue === '' || o.shareValue == null) ? '' : o.shareValue;
+  $('f_deliveryDate').value = o.deliveryDate || '';
+  $('f_area').value = o.area || '';
+  $('f_notes').value = o.notes || '';
+  S.shareType = o.shareType || 'pct';
+  S.pay = o.payment || '';
+  S.status = o.status || 'new';
+  syncChips();
+  calcPreview();
+  $('deleteBtn').hidden = !order;
+  showView('form');
+  setTimeout(function(){ if(!order) $('f_customer').focus(); }, 150);
+}
+
+function syncChips(){
+  document.querySelectorAll('#shareSeg .seg-btn').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.share === S.shareType);
+  });
+  document.querySelectorAll('#payChips .chip').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.pay === S.pay);
+  });
+  document.querySelectorAll('#statusChips .chip').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.status === S.status);
+  });
+  $('f_share').placeholder = S.shareType === 'pct' ? 'مثال: 50' : 'مثال: 200';
+}
+
+function calcPreview(){
+  var amount = num($('f_amount').value);
+  var cost = num($('f_cost').value);
+  var sv = $('f_share').value;
+  var profit = amount - cost;
+  var share = (sv === '' || sv == null) ? profit : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
+  $('calcProfit').textContent = money(profit) + ' ج';
+  $('calcShare').textContent = money(share) + ' ج';
+}
+
+function formOrder(){
+  var id = S.editing ? S.editing.id : uid();
+  return normalise({
+    id: id,
+    date: $('f_date').value || todayISO(),
+    customer: $('f_customer').value.trim(),
+    phone: $('f_phone').value.trim(),
+    product: $('f_product').value.trim(),
+    amount: num($('f_amount').value),
+    cost: num($('f_cost').value),
+    shareType: S.shareType,
+    shareValue: ($('f_share').value === '' ? '' : num($('f_share').value)),
+    deliveryDate: $('f_deliveryDate').value || '',
+    area: $('f_area').value.trim(),
+    payment: S.pay,
+    status: S.status,
+    notes: $('f_notes').value.trim(),
+    createdAt: S.editing ? S.editing.createdAt : new Date().toISOString()
+  });
+}
+
+function saveOrder(ev){
+  if(ev) ev.preventDefault();
+  var amount = num($('f_amount').value);
+  if(!amount){ toast('اكتب المبلغ الأول'); $('f_amount').focus(); return; }
+  var o = formOrder();
+  var wasEdit = !!S.editing;
+
+  if(wasEdit){
+    var i = S.orders.findIndex(function(x){ return x.id === o.id; });
+    if(i > -1) S.orders[i] = o;
+    enqueue({ type:'update', order:o });
+  }else{
+    S.orders.unshift(o);
+    enqueue({ type:'add', order:o });
+  }
+  cacheAll();
+  render();
+  showView('list');
+  toast(wasEdit ? 'اتعدل ✓' : 'اتسجل ✓');
+}
+
+function deleteOrder(){
+  if(!S.editing) return;
+  var o = S.editing;
+  if(!confirm('تمسح طلب ' + (o.customer || 'بدون اسم') + ' بمبلغ ' + money(o.amount) + ' ج؟')) return;
+  S.orders = S.orders.filter(function(x){ return x.id !== o.id; });
+  enqueue({ type:'delete', id:o.id });
+  cacheAll();
+  render();
+  showView('list');
+  toast('اتمسح');
+}
+
+/* ---------- export ---------- */
+function exportCSV(){
+  var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','الربح','نوع الشير','قيمة الشير','شيري','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
+  var rows = S.orders.slice().sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); }).map(function(o){
+    return [
+      o.date, o.customer, o.phone, o.product, o.amount, o.cost, profitOf(o),
+      o.shareType === 'fixed' ? 'مبلغ' : 'نسبة',
+      (o.shareValue === '' ? '' : o.shareValue),
+      shareOf(o), o.deliveryDate, o.area,
+      PAY[o.payment] || o.payment || '',
+      (STATUS[o.status] || STATUS.new).t,
+      o.notes
+    ];
+  });
+  var csv = [head].concat(rows).map(function(r){
+    return r.map(function(c){
+      var s = String(c == null ? '' : c);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+    }).join(',');
+  }).join('\r\n');
+
+  var blob = new Blob(['\ufeff' + csv], { type:'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'joury-orders-' + todayISO() + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 3000);
+  toast('الملف اتنزل ✓');
+}
+
+/* ---------- install ---------- */
+function setupInstall(){
+  window.addEventListener('beforeinstallprompt', function(e){
+    e.preventDefault();
+    S.installEvt = e;
+    $('installBtnTop').hidden = false;
+  });
+  window.addEventListener('appinstalled', function(){
+    S.installEvt = null;
+    $('installBtnTop').hidden = true;
+    toast('التطبيق اتثبت ✓');
+  });
+}
+
+function doInstall(){
+  if(S.installEvt){
+    S.installEvt.prompt();
+    S.installEvt.userChoice.then(function(){ S.installEvt = null; $('installBtnTop').hidden = true; });
+    return;
+  }
+  var isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if(isStandalone){ toast('التطبيق متثبت خلاص ✓'); return; }
+  toast('من قائمة كروم (⋮) اختار «إضافة إلى الشاشة الرئيسية»', 5000);
+}
+
+/* ---------- wiring ---------- */
+function wire(){
+  $('gateSetupBtn').onclick = gateSetup;
+  $('gateEnterBtn').onclick = gateEnter;
+  $('gateCode').addEventListener('keydown', function(e){ if(e.key === 'Enter') gateEnter(); });
+  $('gateNew2').addEventListener('keydown', function(e){ if(e.key === 'Enter') gateSetup(); });
+
+  $('syncBtn').onclick = function(){ refresh(); toast('بيحدّث…', 1200); };
+  $('installBtnTop').onclick = doInstall;
+  $('installBtn').onclick = doInstall;
+
+  document.querySelectorAll('.tab').forEach(function(b){
+    b.onclick = function(){
+      if(b.dataset.tab === 'form') openForm(null);
+      else showView(b.dataset.tab);
+    };
+  });
+
+  $('periodSeg').onclick = function(e){
+    var b = e.target.closest('[data-period]');
+    if(!b) return;
+    S.period = b.dataset.period;
+    render();
+  };
+  $('periodSeg2').onclick = function(e){
+    var b = e.target.closest('[data-period]');
+    if(!b) return;
+    S.period2 = b.dataset.period;
+    render();
+  };
+
+  $('search').addEventListener('input', function(e){
+    S.search = e.target.value || '';
+    renderList();
+  });
+
+  $('list').onclick = function(e){
+    var card = e.target.closest('.order');
+    if(!card) return;
+    var o = S.orders.find(function(x){ return x.id === card.dataset.id; });
+    if(o) openForm(o);
+  };
+
+  $('shareSeg').onclick = function(e){
+    var b = e.target.closest('[data-share]');
+    if(!b) return;
+    S.shareType = b.dataset.share;
+    syncChips();
+    calcPreview();
+  };
+  $('payChips').onclick = function(e){
+    var b = e.target.closest('[data-pay]');
+    if(!b) return;
+    S.pay = (S.pay === b.dataset.pay) ? '' : b.dataset.pay;
+    syncChips();
+  };
+  $('statusChips').onclick = function(e){
+    var b = e.target.closest('[data-status]');
+    if(!b) return;
+    S.status = b.dataset.status;
+    syncChips();
+  };
+
+  ['f_amount','f_cost','f_share'].forEach(function(id){
+    $(id).addEventListener('input', calcPreview);
+  });
+
+  $('orderForm').addEventListener('submit', saveOrder);
+  $('cancelBtn').onclick = function(){ showView('list'); };
+  $('deleteBtn').onclick = deleteOrder;
+  $('exportBtn').onclick = exportCSV;
+
+  $('changeCodeBtn').onclick = function(){
+    var cur = window.prompt('اكتب الكود الحالي');
+    if(!cur) return;
+    var next = window.prompt('الكود الجديد (٤ أرقام على الأقل)');
+    if(!next) return;
+    api({ action:'changecode', code:cur, newCode:next }).then(function(r){
+      if(r.ok){ localStorage.setItem(K.code, next); S.code = next; toast('الكود اتغير ✓'); }
+      else if(r.error === 'bad_code') toast('الكود الحالي غلط');
+      else toast('مش عارف أغيّر الكود دلوقتي');
+    }).catch(function(){ toast('مفيش نت — جرب لما النت يرجع'); });
+  };
+
+  $('logoutBtn').onclick = function(){
+    if(confirm('تخرج من التطبيق؟ الكود هيتشال من الموبايل ده بس، والبيانات على الشيت.')) logout();
+  };
+
+  window.addEventListener('online', function(){ setOnline(true); refresh(); flushQueue(); });
+  window.addEventListener('offline', function(){ setOnline(false); });
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'visible'){ flushQueue(); refresh(); }
+  });
+}
+
+/* ---------- boot ---------- */
+function boot(){
+  wire();
+  setupInstall();
+  setOnline(navigator.onLine !== false);
+
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.register('./sw.js').catch(function(){});
+  }
+
+  if(S.code){
+    hideGate();
+    render();
+    refresh();
+    flushQueue();
+  }else{
+    api({ action:'ping' }, 12000).then(function(r){
+      showGate(r.setup ? 'setup' : 'enter');
+    }).catch(function(){
+      showGate('enter', 'مفيش اتصال — ادخل الكود اللي اخترته قبل كده');
+    });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', boot);
