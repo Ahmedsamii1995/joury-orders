@@ -517,7 +517,7 @@ function injectSplitUI(){
       + '.split-col b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}'
       + '.split-mine b{color:var(--wine)}.split-shop b{color:var(--muted)}'
       + '.split-mine{border-inline-end:1px solid var(--line)}'
-      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'+ '.pill-warn{background:#FFF4E0;color:var(--amber);border-color:#F6E0BC;font-weight:800}'+ '.split-note{margin:-4px 2px 10px;font-size:11.5px;font-weight:700;color:var(--amber);text-align:center;line-height:1.5}'
+      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'+ '.pill-warn{background:#FFF4E0;color:var(--amber);border-color:#F6E0BC;font-weight:800}'+ '.split-note{margin:-4px 2px 10px;font-size:11.5px;font-weight:700;color:var(--amber);text-align:center;line-height:1.5}'+ '.split-note.is-link{color:var(--wine);text-decoration:underline;cursor:pointer}'
       + '.calc-3{grid-template-columns:1fr 1fr 1fr;gap:6px}'
       + '.calc-3 span{font-size:10.5px;line-height:1.35}.calc-3 b{font-size:15.5px}.calc-3 .calc-hi b{font-size:17px}';
     document.head.appendChild(st);
@@ -629,16 +629,33 @@ function renderSummary(){
     + row('اللي كسبته انت', money(t.share) + ' ج.م', 'hi')
     + row('اللي فضل للمشتل', money(t.profit - t.share) + ' ج.م', '')
     + row('عدد الطلبات', String(t.count), '');
-  if($('splitNote')){
-    $('splitNote').textContent = t.unset ? (t.unset + ' طلبات محتاجة شير — من غير ما تحدد الشير، الربح كله بيتحسبلك') : '';
-    $('splitNote').hidden = !t.unset;
+  var emptyPeriod = (t.count === 0);
+  var weekHas = (S.period2 === 'day') && totals('week').count > 0;
+  if($('splitMine')) $('splitMine').textContent = emptyPeriod ? '—' : money(t.share) + ' ج.م';
+  if($('splitShop')) $('splitShop').textContent = emptyPeriod ? '—' : money(t.profit - t.share) + ' ج.م';
+  var noteEl = $('splitNote');
+  if(noteEl){
+    if(emptyPeriod){
+      noteEl.hidden = false;
+      noteEl.textContent = weekHas ? 'مفيش طلبات النهاردة — دوس هنا تشوف الأسبوع' : 'مفيش طلبات في الفترة دي.';
+      noteEl.classList.toggle('is-link', weekHas);
+      noteEl.onclick = weekHas ? function(){ S.period2 = 'week'; render(); } : null;
+    }else if(t.unset){
+      noteEl.hidden = false;
+      noteEl.textContent = t.unset + ' طلبات محتاجة شير — من غير ما تحدد الشير، الربح كله بيتحسبلك';
+      noteEl.classList.remove('is-link');
+      noteEl.onclick = null;
+    }else{
+      noteEl.hidden = true;
+      noteEl.classList.remove('is-link');
+      noteEl.onclick = null;
+    }
   }
-  if($('splitMine')) $('splitMine').textContent = money(t.share) + ' ج.م';
-  if($('splitShop')) $('splitShop').textContent = money(t.profit - t.share) + ' ج.م';
 
   var hintEl = $('sumHint');
   if(hintEl){
-    hintEl.textContent = (t.deliv + t.pack) > 0
+    hintEl.textContent = emptyPeriod ? 'مفيش طلبات في الفترة دي.'
+      : (t.deliv + t.pack) > 0
       ? 'الربح الصافي = المبيعات ناقص التكلفة والتوصيل والتغليف. اللي كسبته انت + اللي فضل للمشتل = الربح الصافي.'
       : 'مفيش مصاريف متسجلة في الفترة دي، فالربح الصافي = الربح قبل المصاريف.';
   }
@@ -1047,7 +1064,7 @@ function boot(){
   setOnline(navigator.onLine !== false);
 
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('./sw.js?v=10').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=11').catch(function(){});
   }
 
   if(S.code){
