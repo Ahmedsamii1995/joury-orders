@@ -1,4 +1,4 @@
-const CACHE = 'joury-orders-v12';
+const CACHE = 'joury-orders-v13';
 const PREFIX = 'joury-orders-';
 const SHELL = [
   './', './index.html', './app.css', './app.js',
@@ -19,6 +19,11 @@ self.addEventListener('activate', (e) => {
         keys.filter((k) => k.indexOf(PREFIX) === 0 && k !== CACHE).map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((list) => {
+        // A new build landed: refresh every open window so HTML and JS can never mix.
+        list.forEach((c) => { try { c.navigate(c.url); } catch (err) {} });
+      })
   );
 });
 
