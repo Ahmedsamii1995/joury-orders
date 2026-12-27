@@ -57,10 +57,20 @@ function esc(s){
   });
 }
 function uid(){ return 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2,5); }
+function nowLocal(){
+  var d = new Date();
+  return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + 'T'
+       + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+function stamp(o){
+  var t = Date.parse(String(o.createdAt || '').replace(' ', 'T'));
+  return isNaN(t) ? 0 : t;
+}
 
 function profitOf(o){ return num(o.amount) - num(o.cost); }
 function shareOf(o){
   var p = profitOf(o);
+  if(o.shareType === 'all') return p;
   if(o.shareValue === '' || o.shareValue == null) return p;
   if((o.shareType || 'pct') === 'pct') return p * num(o.shareValue) / 100;
   return num(o.shareValue);
@@ -205,7 +215,7 @@ function normalise(o){
     product: o.product || '',
     amount: num(o.amount),
     cost: num(o.cost),
-    shareType: o.shareType === 'fixed' ? 'fixed' : 'pct',
+    shareType: (o.shareType === 'fixed' || o.shareType === 'all') ? o.shareType : 'pct',
     shareValue: (o.shareValue === '' || o.shareValue == null) ? '' : num(o.shareValue),
     deliveryDate: (o.deliveryDate || '').slice(0,10),
     area: o.area || '',
@@ -322,7 +332,7 @@ function renderList(){
     var da = parseDay(a.date), db = parseDay(b.date);
     var ta = da ? da.getTime() : 0, tb = db ? db.getTime() : 0;
     if(ta !== tb) return tb - ta;
-    return String(b.createdAt).localeCompare(String(a.createdAt));
+    return stamp(b) - stamp(a);
   });
   if(q){
     rows = rows.filter(function(o){
@@ -356,7 +366,9 @@ function renderList(){
       + '<div class="o-chips">'
         + '<span class="pill ' + st.c + '">' + st.t + '</span>'
         + (o.payment ? '<span class="pill pill-pay">' + esc(PAY[o.payment] || o.payment) + '</span>' : '')
-        + '<span class="pill pill-share">شيرك ' + money(shareOf(o)) + ' ج</span>'
+        + (o.shareType === 'all'
+            ? '<span class="pill pill-all">الربح كله · ' + money(shareOf(o)) + ' ج</span>'
+            : '<span class="pill pill-share">شيرك ' + money(shareOf(o)) + ' ج</span>')
       + '</div>'
     + '</article>';
   }).join('');
@@ -444,7 +456,13 @@ function syncChips(){
   document.querySelectorAll('#statusChips .chip').forEach(function(b){
     b.classList.toggle('is-on', b.dataset.status === S.status);
   });
+  var isAll = S.shareType === 'all';
+  $('f_share').hidden = isAll;
   $('f_share').placeholder = S.shareType === 'pct' ? 'مثال: 50' : 'مثال: 200';
+  if(isAll) $('f_share').value = '';
+  $('shareHint').textContent = isAll
+    ? 'الربح كله ليك — شيرك = المبلغ ناقص التكلفة.'
+    : 'سيب التكلفة فاضية = صفر، وسيب الشير فاضي = الربح كله ليك.';
 }
 
 function calcPreview(){
@@ -452,7 +470,8 @@ function calcPreview(){
   var cost = num($('f_cost').value);
   var sv = $('f_share').value;
   var profit = amount - cost;
-  var share = (sv === '' || sv == null) ? profit : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
+  var share = (S.shareType === 'all' || sv === '' || sv == null) ? profit
+            : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
   $('calcProfit').textContent = money(profit) + ' ج';
   $('calcShare').textContent = money(share) + ' ج';
 }
@@ -468,13 +487,13 @@ function formOrder(){
     amount: num($('f_amount').value),
     cost: num($('f_cost').value),
     shareType: S.shareType,
-    shareValue: ($('f_share').value === '' ? '' : num($('f_share').value)),
+    shareValue: (S.shareType === 'all' || $('f_share').value === '') ? '' : num($('f_share').value),
     deliveryDate: $('f_deliveryDate').value || '',
     area: $('f_area').value.trim(),
     payment: S.pay,
     status: S.status,
     notes: $('f_notes').value.trim(),
-    createdAt: S.editing ? S.editing.createdAt : new Date().toISOString()
+    createdAt: S.editing ? S.editing.createdAt : nowLocal()
   });
 }
 
@@ -512,12 +531,12 @@ function deleteOrder(){
 }
 
 /* ---------- export ---------- */
-function exportCSV(){
+function csvText(){
   var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','الربح','نوع الشير','قيمة الشير','شيري','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
   var rows = S.orders.slice().sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); }).map(function(o){
     return [
       o.date, o.customer, o.phone, o.product, o.amount, o.cost, profitOf(o),
-      o.shareType === 'fixed' ? 'مبلغ' : 'نسبة',
+      o.shareType === 'all' ? 'الربح كله' : (o.shareType === 'fixed' ? 'مبلغ' : 'نسبة'),
       (o.shareValue === '' ? '' : o.shareValue),
       shareOf(o), o.deliveryDate, o.area,
       PAY[o.payment] || o.payment || '',
@@ -525,13 +544,16 @@ function exportCSV(){
       o.notes
     ];
   });
-  var csv = [head].concat(rows).map(function(r){
+  return [head].concat(rows).map(function(r){
     return r.map(function(c){
       var s = String(c == null ? '' : c);
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
     }).join(',');
   }).join('\r\n');
+}
 
+function exportCSV(){
+  var csv = csvText();
   var blob = new Blob(['\ufeff' + csv], { type:'text/csv;charset=utf-8' });
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
