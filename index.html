@@ -152,6 +152,18 @@
         </label>
       </div>
 
+      <div class="row2">
+        <label class="field">
+          <span class="label">توصيل (ج.م)</span>
+          <input id="f_delivery" name="deliveryCost" type="number" inputmode="decimal" step="any" min="0" placeholder="0">
+        </label>
+        <label class="field">
+          <span class="label">تغليف (ج.م)</span>
+          <input id="f_pack" name="packagingCost" type="number" inputmode="decimal" step="any" min="0" placeholder="0">
+        </label>
+      </div>
+      <p class="hint">مصاريف التوصيل والتغليف بتتخصم من الربح. سيبها فاضية = صفر.</p>
+
       <div class="field">
         <span class="label">بروفيت شير</span>
         <div class="share-box">
@@ -166,9 +178,10 @@
       </div>
 
       <div class="calc" id="calcBox">
-        <div><span>الربح</span><b id="calcProfit">0</b></div>
+        <div><span>الربح الصافي</span><b id="calcProfit">0</b></div>
         <div class="calc-hi"><span>شيرك</span><b id="calcShare">0</b></div>
       </div>
+      <p class="calc-note" id="calcNote" hidden></p>
 
       <div class="row2">
         <label class="field">
@@ -224,6 +237,7 @@
     </div>
 
     <section class="card-table" id="sumTable"></section>
+    <p class="hint" id="sumHint"></p>
 
     <section class="card-block">
       <h3>المناطق</h3>
@@ -275,6 +289,17 @@
       <div class="sheet-actions">
         <button type="button" class="btn btn-primary" id="sheetOk">امسح</button>
         <button type="button" class="btn btn-ghost" id="sheetCancel">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="waSheet" class="sheet" hidden>
+    <div class="sheet-back" id="waBack"></div>
+    <div class="sheet-card sheet-card-tall" role="dialog" aria-modal="true">
+      <p class="sheet-text" id="waTitle">رسالة واتساب</p>
+      <div class="wa-msgs" id="waMsgs"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" id="waCancel">إلغاء</button>
       </div>
     </div>
   </div>

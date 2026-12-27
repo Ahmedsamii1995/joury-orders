@@ -48,7 +48,8 @@ var S = {
   editing: null,
   shareType: 'pct',
   pay: '',
-  status: 'new',
+  formStatus: 'new',
+  waOrder: null,
   installEvt: null,
   busy: false
 };
@@ -89,7 +90,9 @@ function stamp(o){
   return isNaN(t) ? 0 : t;
 }
 
-function profitOf(o){ return num(o.amount) - num(o.cost); }
+function grossOf(o){ return num(o.amount) - num(o.cost); }
+function expOf(o){ return num(o.deliveryCost) + num(o.packagingCost); }
+function profitOf(o){ return grossOf(o) - expOf(o); }
 function shareOf(o){
   var p = profitOf(o);
   if(o.shareType === 'all') return p;
@@ -98,6 +101,80 @@ function shareOf(o){
   return num(o.shareValue);
 }
 function isCancelled(o){ return o.status === 'cancelled'; }
+
+/* ---------- whatsapp ---------- */
+var WA_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 2a8 8 0 0 1 0 16 8 8 0 0 1-4.1-1.1l-.4-.2-2.7.7.7-2.6-.2-.4A8 8 0 0 1 12 4zm-3 4c-.3 0-.6.1-.8.4-.3.3-.7.8-.7 1.5 0 .8.5 1.6 1.4 2.6 1 1.1 2.2 1.8 3.4 2.1.9.3 1.4.2 1.8 0 .5-.2.8-.6.9-1 .1-.3.1-.6 0-.7l-.2-.2-1.3-.6c-.2-.1-.4-.1-.5.1l-.4.5c-.1.1-.3.2-.5.1-.5-.2-1.1-.6-1.6-1.2-.4-.5-.6-.8-.7-1 0-.2 0-.3.1-.4l.4-.4c.1-.2.2-.3.1-.5l-.5-1.2c-.1-.2-.2-.2-.3-.2h-.5z" fill="currentColor"/></svg>';
+
+function waNumber(phone){
+  var d = String(phone || '').replace(/\D/g, '');
+  if(!d) return '';
+  if(d.indexOf('00') === 0) d = d.slice(2);
+  if(d.charAt(0) === '0') d = '20' + d.slice(1);
+  else if(d.indexOf('20') === 0) d = d;
+  else if(d.length === 10 && d.charAt(0) === '1') d = '20' + d;
+  return d.length >= 8 ? d : '';
+}
+
+function waName(o){
+  var n = String(o.customer || '').trim();
+  return n ? 'يا ' + n : 'أهلاً';
+}
+
+function waBody(o){
+  var prod = String(o.product || '').trim();
+  var area = areaOf(o);
+  var when = o.deliveryDate ? fmtDay(o.deliveryDate) : '';
+  return { name: waName(o), prod: prod, area: area, when: when };
+}
+
+var WA_TEMPLATES = [
+  { key:'confirm', label:'تأكيد الطلب', build:function(o){
+      var b = waBody(o);
+      return b.name + ' 🌸\nاستلمنا طلبك من جوري فلاور'
+        + (b.prod ? ': ' + b.prod : '')
+        + ' بمبلغ ' + money(o.amount) + ' ج.م'
+        + (b.when ? '، والتسليم ' + b.when : '')
+        + (b.area ? ' في ' + b.area : '') + '.\nلو محتاج أي تعديل كلمني هنا. — جوري فلاور';
+  }},
+  { key:'out', label:'خرج للتوصيل', build:function(o){
+      var b = waBody(o);
+      return b.name + ' 🌸\nطلبك من جوري فلاور'
+        + (b.prod ? ' (' + b.prod + ')' : '')
+        + ' خرج للتوصيل النهاردة'
+        + (b.area ? ' وواصل ' + b.area : '') + ' إن شاء الله.\nخليك مستعد للتليفون. — جوري فلاور';
+  }},
+  { key:'done', label:'شكر بعد التسليم', build:function(o){
+      var b = waBody(o);
+      return b.name + '، شكراً إنك اخترت جوري فلاور 🌸\nنورتنا'
+        + (b.prod ? ' بال' + b.prod : '') + '.\nلو حبيت ورد تاني في أي وقت أنا موجود. — جوري فلاور';
+  }}
+];
+
+function openWa(id){
+  var o = S.orders.find(function(x){ return x.id === id; });
+  if(!o) return;
+  if(!waNumber(o.phone)){ toast('مفيش رقم موبايل صح في الطلب ده'); return; }
+  S.waOrder = o;
+  $('waTitle').textContent = 'رسالة لـ ' + (o.customer || 'العميل');
+  $('waMsgs').innerHTML = WA_TEMPLATES.map(function(t, i){
+    return '<button type="button" class="wa-msg" data-wa-i="' + i + '">'
+      + '<b>' + esc(t.label) + '</b>'
+      + '<span>' + esc(t.build(o)) + '</span>'
+    + '</button>';
+  }).join('');
+  $('waSheet').hidden = false;
+}
+
+function closeWa(){ $('waSheet').hidden = true; S.waOrder = null; }
+
+function sendWa(i){
+  var o = S.waOrder;
+  var t = WA_TEMPLATES[i];
+  if(!o || !t) return;
+  var url = 'https://wa.me/' + waNumber(o.phone) + '?text=' + encodeURIComponent(t.build(o));
+  closeWa();
+  window.open(url, '_blank');
+}
 
 function toast(msg, ms){
   var t = $('toast');
@@ -272,6 +349,8 @@ function normalise(o){
     product: o.product || '',
     amount: num(o.amount),
     cost: num(o.cost),
+    deliveryCost: num(o.deliveryCost),
+    packagingCost: num(o.packagingCost),
     shareType: (o.shareType === 'fixed' || o.shareType === 'all') ? o.shareType : 'pct',
     shareValue: (o.shareValue === '' || o.shareValue == null) ? '' : num(o.shareValue),
     deliveryDate: (o.deliveryDate || '').slice(0,10),
@@ -356,13 +435,17 @@ function passFilters(o){
 }
 
 function totals(period){
-  var t = { sales:0, cost:0, share:0, count:0 };
+  var t = { sales:0, cost:0, deliv:0, pack:0, gross:0, profit:0, share:0, count:0 };
   S.orders.forEach(function(o){
     if(isCancelled(o)) return;
     if(!inPeriod(o, period)) return;
     if(!passFilters(o)) return;
     t.sales += num(o.amount);
     t.cost += num(o.cost);
+    t.deliv += num(o.deliveryCost);
+    t.pack += num(o.packagingCost);
+    t.gross += grossOf(o);
+    t.profit += profitOf(o);
     t.share += shareOf(o);
     t.count++;
   });
@@ -451,9 +534,11 @@ function renderList(){
       + '<div class="o-chips">'
         + '<span class="pill ' + st.c + '">' + st.t + '</span>'
         + (o.payment ? '<span class="pill pill-pay">' + esc(PAY[o.payment] || o.payment) + '</span>' : '')
+        + (expOf(o) ? '<span class="pill pill-exp">مصاريف ' + money(expOf(o)) + ' ج</span>' : '')
         + (o.shareType === 'all'
             ? '<span class="pill pill-all">الربح كله · ' + money(shareOf(o)) + ' ج</span>'
             : '<span class="pill pill-share">شيرك ' + money(shareOf(o)) + ' ج</span>')
+        + (waNumber(o.phone) ? '<button type="button" class="wa-btn" data-wa="' + esc(o.id) + '" aria-label="واتساب">' + WA_ICON + '<span>واتساب</span></button>' : '')
       + '</div>'
     + '</article>';
   }).join('');
@@ -464,19 +549,29 @@ function renderSummary(){
   $('sumTable').innerHTML = ''
     + row('المبيعات', money(t.sales) + ' ج.م', '')
     + row('التكلفة', money(t.cost) + ' ج.م', '')
-    + row('الربح', money(t.sales - t.cost) + ' ج.م', '')
+    + row('مصاريف توصيل', money(t.deliv) + ' ج.م', '')
+    + row('مصاريف تغليف', money(t.pack) + ' ج.م', '')
+    + row('الربح قبل المصاريف', money(t.gross) + ' ج.م', '')
+    + row('الربح الصافي', money(t.profit) + ' ج.م', 'hi')
     + row('شيرك', money(t.share) + ' ج.م', 'hi')
     + row('عدد الطلبات', String(t.count), '');
+  var hintEl = $('sumHint');
+  if(hintEl){
+    hintEl.textContent = (t.deliv + t.pack) > 0
+      ? 'الربح الصافي = المبيعات ناقص التكلفة والتوصيل والتغليف. شيرك محسوب على الربح الصافي.'
+      : 'مفيش مصاريف متسجلة في الفترة دي، فالربح الصافي = الربح قبل المصاريف.';
+  }
 
   var byArea = {};
   S.orders.forEach(function(o){
     if(isCancelled(o)) return;
     if(!inPeriod(o, S.period2)) return;
     var k = areaOf(o) || NONE_AREA;
-    if(!byArea[k]) byArea[k] = { area:k, n:0, sales:0, cost:0, profit:0 };
+    if(!byArea[k]) byArea[k] = { area:k, n:0, sales:0, cost:0, exp:0, profit:0 };
     byArea[k].n++;
     byArea[k].sales += num(o.amount);
     byArea[k].cost += num(o.cost);
+    byArea[k].exp += expOf(o);
     byArea[k].profit += profitOf(o);
   });
   var areaRows = Object.keys(byArea).map(function(k){ return byArea[k]; })
@@ -484,7 +579,7 @@ function renderSummary(){
   $('areaBreakdown').innerHTML = areaRows.length ? areaRows.map(function(r){
     return '<div class="area-row">'
       + '<div class="area-name">' + esc(r.area) + '<small>' + r.n + ' طلب</small></div>'
-      + '<div class="area-nums"><b>' + money(r.profit) + ' ج</b><small>مبيعات ' + money(r.sales) + ' · تكلفة ' + money(r.cost) + '</small></div>'
+      + '<div class="area-nums"><b>' + money(r.profit) + ' ج</b><small>مبيعات ' + money(r.sales) + ' · تكلفة ' + money(r.cost) + (r.exp ? ' · مصاريف ' + money(r.exp) : '') + '</small></div>'
     + '</div>';
   }).join('') : '<p class="muted">مفيش طلبات في الفترة دي.</p>';
 
@@ -537,6 +632,8 @@ function openForm(order){
   $('f_product').value = o.product || '';
   $('f_amount').value = o.amount ? o.amount : '';
   $('f_cost').value = o.cost ? o.cost : '';
+  $('f_delivery').value = o.deliveryCost ? o.deliveryCost : '';
+  $('f_pack').value = o.packagingCost ? o.packagingCost : '';
   $('f_share').value = (o.shareValue === '' || o.shareValue == null) ? '' : o.shareValue;
   $('f_deliveryDate').value = o.deliveryDate || '';
   var areas = allAreas();
@@ -552,7 +649,7 @@ function openForm(order){
   $('f_notes').value = o.notes || '';
   S.shareType = o.shareType || 'pct';
   S.pay = o.payment || '';
-  S.status = o.status || 'new';
+  S.formStatus = o.status || 'new';
   syncChips();
   calcPreview();
   $('deleteBtn').hidden = !order;
@@ -568,26 +665,40 @@ function syncChips(){
     b.classList.toggle('is-on', b.dataset.pay === S.pay);
   });
   document.querySelectorAll('#statusChips .chip').forEach(function(b){
-    b.classList.toggle('is-on', b.dataset.status === S.status);
+    b.classList.toggle('is-on', b.dataset.status === S.formStatus);
   });
   var isAll = S.shareType === 'all';
   $('f_share').hidden = isAll;
   $('f_share').placeholder = S.shareType === 'pct' ? 'مثال: 50' : 'مثال: 200';
   if(isAll) $('f_share').value = '';
   $('shareHint').textContent = isAll
-    ? 'الربح كله ليك — شيرك = المبلغ ناقص التكلفة.'
-    : 'سيب التكلفة فاضية = صفر، وسيب الشير فاضي = الربح كله ليك.';
+    ? 'الربح كله ليك — شيرك = المبلغ ناقص التكلفة والمصاريف.'
+    : 'سيب التكلفة والمصاريف فاضية = صفر، وسيب الشير فاضي = الربح كله ليك.';
 }
 
 function calcPreview(){
   var amount = num($('f_amount').value);
   var cost = num($('f_cost').value);
+  var deliv = num($('f_delivery').value);
+  var pack = num($('f_pack').value);
   var sv = $('f_share').value;
-  var profit = amount - cost;
+  var gross = amount - cost;
+  var exp = deliv + pack;
+  var profit = gross - exp;
   var share = (S.shareType === 'all' || sv === '' || sv == null) ? profit
             : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
   $('calcProfit').textContent = money(profit) + ' ج';
   $('calcShare').textContent = money(share) + ' ج';
+  var note = $('calcNote');
+  if(note){
+    if(exp > 0){
+      note.hidden = false;
+      note.textContent = 'قبل المصاريف: ' + money(gross) + ' ج — المصاريف ' + money(exp) + ' ج.';
+    }else{
+      note.hidden = true;
+      note.textContent = '';
+    }
+  }
 }
 
 function formOrder(){
@@ -600,12 +711,14 @@ function formOrder(){
     product: $('f_product').value.trim(),
     amount: num($('f_amount').value),
     cost: num($('f_cost').value),
+    deliveryCost: num($('f_delivery').value),
+    packagingCost: num($('f_pack').value),
     shareType: S.shareType,
     shareValue: (S.shareType === 'all' || $('f_share').value === '') ? '' : num($('f_share').value),
     deliveryDate: $('f_deliveryDate').value || '',
     area: ($('f_area').value === '__other' ? ($('f_areaOther').value || '').trim() : ($('f_area').value || '').trim()),
     payment: S.pay,
-    status: S.status,
+    status: S.formStatus,
     notes: $('f_notes').value.trim(),
     createdAt: S.editing ? S.editing.createdAt : nowLocal()
   });
@@ -649,10 +762,11 @@ function deleteOrder(){
 
 /* ---------- export ---------- */
 function csvText(){
-  var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','الربح','نوع الشير','قيمة الشير','شيري','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
+  var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','توصيل','تغليف','الربح الصافي','الربح قبل المصاريف','نوع الشير','قيمة الشير','شيري','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
   var rows = S.orders.slice().sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); }).map(function(o){
     return [
-      o.date, o.customer, o.phone, o.product, o.amount, o.cost, profitOf(o),
+      o.date, o.customer, o.phone, o.product, o.amount, o.cost,
+      num(o.deliveryCost), num(o.packagingCost), profitOf(o), grossOf(o),
       o.shareType === 'all' ? 'الربح كله' : (o.shareType === 'fixed' ? 'مبلغ' : 'نسبة'),
       (o.shareValue === '' ? '' : o.shareValue),
       shareOf(o), o.deliveryDate, o.area,
@@ -767,6 +881,8 @@ function wire(){
   });
 
   $('list').onclick = function(e){
+    var wa = e.target.closest('[data-wa]');
+    if(wa){ e.preventDefault(); openWa(wa.dataset.wa); return; }
     var card = e.target.closest('.order');
     if(!card) return;
     var o = S.orders.find(function(x){ return x.id === card.dataset.id; });
@@ -789,11 +905,19 @@ function wire(){
   $('statusChips').onclick = function(e){
     var b = e.target.closest('[data-status]');
     if(!b) return;
-    S.status = b.dataset.status;
+    S.formStatus = b.dataset.status;
     syncChips();
   };
 
-  ['f_amount','f_cost','f_share'].forEach(function(id){
+  $('waMsgs').onclick = function(e){
+    var b = e.target.closest('[data-wa-i]');
+    if(!b) return;
+    sendWa(Number(b.dataset.waI));
+  };
+  $('waCancel').onclick = closeWa;
+  $('waBack').onclick = closeWa;
+
+  ['f_amount','f_cost','f_delivery','f_pack','f_share'].forEach(function(id){
     $(id).addEventListener('input', calcPreview);
   });
 
