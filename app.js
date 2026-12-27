@@ -1,6 +1,7 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
+var BUILD = 'الإصدار 8 — 28/12 01:10';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
@@ -508,6 +509,13 @@ function injectSplitUI(){
     d.innerHTML = '<span>اللي فضل للمشتل</span><b id="calcRest">0</b>';
     cb.appendChild(d);
   }
+  if(more && !document.getElementById('buildStamp')){
+    var bs = document.createElement('p');
+    bs.className = 'build-stamp';
+    bs.id = 'buildStamp';
+    bs.textContent = BUILD;
+    more.appendChild(bs);
+  }
   if(!document.getElementById('splitStyle')){
     var st = document.createElement('style');
     st.id = 'splitStyle';
@@ -517,7 +525,7 @@ function injectSplitUI(){
       + '.split-col b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}'
       + '.split-mine b{color:var(--wine)}.split-shop b{color:var(--muted)}'
       + '.split-mine{border-inline-end:1px solid var(--line)}'
-      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'+ '.pill-warn{background:#FFF4E0;color:var(--amber);border-color:#F6E0BC;font-weight:800}'+ '.split-note{margin:-4px 2px 10px;font-size:11.5px;font-weight:700;color:var(--amber);text-align:center;line-height:1.5}'+ '.split-note.is-link{color:var(--wine);text-decoration:underline;cursor:pointer}'
+      + '.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}'+ '.pill-warn{background:#FFF4E0;color:var(--amber);border-color:#F6E0BC;font-weight:800}'+ '.split-note{margin:-4px 2px 10px;font-size:11.5px;font-weight:700;color:var(--amber);text-align:center;line-height:1.5}'+ '.split-note.is-link{color:var(--wine);text-decoration:underline;cursor:pointer}'+ '.build-stamp{margin:14px 0 4px;font-size:11px;color:var(--muted);text-align:center;font-weight:600}'
       + '.calc-3{grid-template-columns:1fr 1fr 1fr;gap:6px}'
       + '.calc-3 span{font-size:10.5px;line-height:1.35}.calc-3 b{font-size:15.5px}.calc-3 .calc-hi b{font-size:17px}';
     document.head.appendChild(st);
@@ -526,6 +534,7 @@ function injectSplitUI(){
 
 function render(){
   injectSplitUI();
+  if($('buildStamp')) $('buildStamp').textContent = BUILD;
   var t = totals(S.period);
   $('statSales').innerHTML = money(t.sales) + '<small>ج.م</small>';
   $('statCost').innerHTML = money(t.cost) + '<small>ج.م</small>';
@@ -1064,7 +1073,13 @@ function boot(){
   setOnline(navigator.onLine !== false);
 
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('./sw.js?v=11').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=12').catch(function(){});
+    var reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function(){
+      if(reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
   }
 
   if(S.code){
