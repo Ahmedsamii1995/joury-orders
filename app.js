@@ -14,6 +14,26 @@ var STATUS = {
 };
 var PAY = { cash:'كاش عند التسليم', instapay:'إنستاباي' };
 
+var AREAS = ['مصر الجديدة','مدينة نصر','المعادي','وسط البلد','الزمالك','المهندسين','الشيخ زايد','٦ أكتوبر',
+             'التجمع','الرحاب','مدينة الشروق','حلوان','شبرا','العبور','المقطم','شبرا الخيمة',
+             'حدائق الأهرام','فيصل','الدقي','العجوزة'];
+var NONE_AREA = 'غير محدد';
+
+function customAreas(){ return readJSON('jf_areas', []); }
+function rememberArea(a){
+  a = String(a || '').trim();
+  if(!a) return;
+  var c = customAreas();
+  if(AREAS.indexOf(a) < 0 && c.indexOf(a) < 0){ c.push(a); saveJSON('jf_areas', c); }
+}
+function allAreas(){
+  var set = AREAS.slice();
+  customAreas().forEach(function(a){ if(a && set.indexOf(a) < 0) set.push(a); });
+  S.orders.forEach(function(o){ var a = String(o.area || '').trim(); if(a && set.indexOf(a) < 0) set.push(a); });
+  return set;
+}
+function areaOf(o){ return String(o.area || '').trim(); }
+
 var S = {
   code: localStorage.getItem(K.code) || '',
   orders: readJSON(K.orders, []),
@@ -22,6 +42,8 @@ var S = {
   online: navigator.onLine !== false,
   period: 'day',
   period2: 'day',
+  area: '',
+  status: '',
   search: '',
   editing: null,
   shareType: 'pct',
@@ -323,11 +345,22 @@ function inPeriod(o, period){
   return d.getFullYear() === t0.getFullYear() && d.getMonth() === t0.getMonth();
 }
 
+function passFilters(o){
+  if(S.status && o.status !== S.status) return false;
+  if(S.area){
+    var a = areaOf(o);
+    if(S.area === '__none'){ if(a) return false; }
+    else if(a !== S.area) return false;
+  }
+  return true;
+}
+
 function totals(period){
   var t = { sales:0, cost:0, share:0, count:0 };
   S.orders.forEach(function(o){
     if(isCancelled(o)) return;
     if(!inPeriod(o, period)) return;
+    if(!passFilters(o)) return;
     t.sales += num(o.amount);
     t.cost += num(o.cost);
     t.share += shareOf(o);
@@ -356,14 +389,30 @@ function render(){
     b.classList.toggle('is-on', b.dataset.period === S.period2);
   });
 
+  fillAreaFilter();
   renderList();
   renderSummary();
   setOnline(S.online && navigator.onLine !== false);
 }
 
+function fillAreaFilter(){
+  var sel = $('areaFilter');
+  if(!sel) return;
+  var areas = allAreas();
+  var opts = ['<option value="">كل المناطق</option>'];
+  areas.forEach(function(a){ opts.push('<option value="' + esc(a) + '">' + esc(a) + '</option>'); });
+  var hasNone = S.orders.some(function(o){ return !areaOf(o); });
+  if(hasNone) opts.push('<option value="__none">' + NONE_AREA + '</option>');
+  sel.innerHTML = opts.join('');
+  sel.value = S.area;
+  if(sel.value !== S.area){ S.area = ''; sel.value = ''; }
+  var st = $('statusFilter');
+  if(st) st.value = S.status;
+}
+
 function renderList(){
   var q = S.search.trim().toLowerCase();
-  var rows = S.orders.slice().sort(function(a,b){
+  var rows = S.orders.slice().filter(passFilters).sort(function(a,b){
     var da = parseDay(a.date), db = parseDay(b.date);
     var ta = da ? da.getTime() : 0, tb = db ? db.getTime() : 0;
     if(ta !== tb) return tb - ta;
@@ -378,8 +427,9 @@ function renderList(){
   }
 
   if(!rows.length){
-    $('list').innerHTML = '<div class="empty">' + (q
-      ? 'مفيش نتايج للبحث ده.'
+    var filtered = !!(q || S.area || S.status);
+    $('list').innerHTML = '<div class="empty">' + (filtered
+      ? 'مفيش طلبات بالفلتر ده.'
       : 'لسه مفيش طلبات مسجلة.<br>اضغط «طلب جديد» تحت وابدأ سجّل أول طلب.') + '</div>';
     return;
   }
@@ -388,7 +438,7 @@ function renderList(){
     var st = STATUS[o.status] || STATUS.new;
     var bits = [];
     if(o.product) bits.push('<span>' + esc(o.product) + '</span>');
-    if(o.area) bits.push('<span>' + esc(o.area) + '</span>');
+    bits.push('<span>' + esc(areaOf(o) || NONE_AREA) + '</span>');
     if(o.deliveryDate) bits.push('<span>تسليم ' + esc(fmtDay(o.deliveryDate)) + '</span>');
     bits.push('<span class="sep">·</span><span>' + esc(fmtDay(o.date)) + '</span>');
 
@@ -417,6 +467,26 @@ function renderSummary(){
     + row('الربح', money(t.sales - t.cost) + ' ج.م', '')
     + row('شيرك', money(t.share) + ' ج.م', 'hi')
     + row('عدد الطلبات', String(t.count), '');
+
+  var byArea = {};
+  S.orders.forEach(function(o){
+    if(isCancelled(o)) return;
+    if(!inPeriod(o, S.period2)) return;
+    var k = areaOf(o) || NONE_AREA;
+    if(!byArea[k]) byArea[k] = { area:k, n:0, sales:0, cost:0, profit:0 };
+    byArea[k].n++;
+    byArea[k].sales += num(o.amount);
+    byArea[k].cost += num(o.cost);
+    byArea[k].profit += profitOf(o);
+  });
+  var areaRows = Object.keys(byArea).map(function(k){ return byArea[k]; })
+    .sort(function(a,b){ return b.profit - a.profit; });
+  $('areaBreakdown').innerHTML = areaRows.length ? areaRows.map(function(r){
+    return '<div class="area-row">'
+      + '<div class="area-name">' + esc(r.area) + '<small>' + r.n + ' طلب</small></div>'
+      + '<div class="area-nums"><b>' + money(r.profit) + ' ج</b><small>مبيعات ' + money(r.sales) + ' · تكلفة ' + money(r.cost) + '</small></div>'
+    + '</div>';
+  }).join('') : '<p class="muted">مفيش طلبات في الفترة دي.</p>';
 
   var counts = { new:0, out:0, delivered:0, cancelled:0 };
   S.orders.forEach(function(o){ counts[o.status] = (counts[o.status] || 0) + 1; });
@@ -469,7 +539,16 @@ function openForm(order){
   $('f_cost').value = o.cost ? o.cost : '';
   $('f_share').value = (o.shareValue === '' || o.shareValue == null) ? '' : o.shareValue;
   $('f_deliveryDate').value = o.deliveryDate || '';
-  $('f_area').value = o.area || '';
+  var areas = allAreas();
+  var curArea = String(o.area || '').trim();
+  if(curArea && areas.indexOf(curArea) < 0) areas.push(curArea);
+  var aopts = ['<option value="">' + NONE_AREA + '</option>'];
+  areas.forEach(function(a){ aopts.push('<option value="' + esc(a) + '">' + esc(a) + '</option>'); });
+  aopts.push('<option value="__other">منطقة تانية…</option>');
+  $('f_area').innerHTML = aopts.join('');
+  $('f_area').value = curArea;
+  $('f_areaOther').value = '';
+  $('f_areaOther').hidden = true;
   $('f_notes').value = o.notes || '';
   S.shareType = o.shareType || 'pct';
   S.pay = o.payment || '';
@@ -524,7 +603,7 @@ function formOrder(){
     shareType: S.shareType,
     shareValue: (S.shareType === 'all' || $('f_share').value === '') ? '' : num($('f_share').value),
     deliveryDate: $('f_deliveryDate').value || '',
-    area: $('f_area').value.trim(),
+    area: ($('f_area').value === '__other' ? ($('f_areaOther').value || '').trim() : ($('f_area').value || '').trim()),
     payment: S.pay,
     status: S.status,
     notes: $('f_notes').value.trim(),
@@ -537,6 +616,7 @@ function saveOrder(ev){
   var amount = num($('f_amount').value);
   if(!amount){ toast('اكتب المبلغ الأول'); $('f_amount').focus(); return; }
   var o = formOrder();
+  rememberArea(o.area);
   var wasEdit = !!S.editing;
 
   if(wasEdit){
@@ -665,6 +745,20 @@ function wire(){
     if(!b) return;
     S.period2 = b.dataset.period;
     render();
+  };
+
+  $('areaFilter').onchange = function(e){
+    S.area = e.target.value || '';
+    render();
+  };
+  $('statusFilter').onchange = function(e){
+    S.status = e.target.value || '';
+    render();
+  };
+  $('f_area').onchange = function(){
+    var other = $('f_areaOther');
+    if($('f_area').value === '__other'){ other.hidden = false; other.focus(); }
+    else { other.hidden = true; other.value = ''; }
   };
 
   $('search').addEventListener('input', function(e){

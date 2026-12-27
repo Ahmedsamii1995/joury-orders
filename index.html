@@ -74,6 +74,19 @@
       <button class="seg-btn" data-period="month" role="tab">الشهر</button>
     </div>
 
+    <div class="filters">
+      <select id="areaFilter" class="filter-select" aria-label="فلتر المنطقة">
+        <option value="">كل المناطق</option>
+      </select>
+      <select id="statusFilter" class="filter-select" aria-label="فلتر الحالة">
+        <option value="">كل الحالات</option>
+        <option value="new">جديد</option>
+        <option value="out">خرج للتوصيل</option>
+        <option value="delivered">اتسلّم</option>
+        <option value="cancelled">ملغي</option>
+      </select>
+    </div>
+
     <section class="stats" id="stats">
       <div class="stat">
         <span class="stat-label">مبيعات</span>
@@ -164,7 +177,8 @@
         </label>
         <label class="field">
           <span class="label">المنطقة</span>
-          <input id="f_area" name="area" type="text" placeholder="المعادي، مدينة نصر…">
+          <select id="f_area" name="area" class="select"></select>
+          <input id="f_areaOther" type="text" placeholder="اكتب اسم المنطقة" hidden>
         </label>
       </div>
 
@@ -210,6 +224,11 @@
     </div>
 
     <section class="card-table" id="sumTable"></section>
+
+    <section class="card-block">
+      <h3>المناطق</h3>
+      <div id="areaBreakdown" class="area-list"></div>
+    </section>
 
     <section class="card-block">
       <h3>الحالات</h3>
