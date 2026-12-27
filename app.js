@@ -85,6 +85,41 @@ function toast(msg, ms){
   toast._t = setTimeout(function(){ t.hidden = true; }, ms || 2400);
 }
 
+
+/* ---------- in-app confirm / text sheet ---------- */
+var sheetResolve = null;
+function sheetOpen(opts){
+  return new Promise(function(resolve){
+    sheetResolve = resolve;
+    var el = $('sheet');
+    $('sheetText').textContent = opts.text || '';
+    var inp = $('sheetInput');
+    inp.hidden = !opts.input;
+    inp.value = '';
+    inp.type = opts.password ? 'password' : 'text';
+    inp.placeholder = opts.placeholder || '';
+    inp.setAttribute('inputmode', opts.password ? 'numeric' : 'text');
+    $('sheetOk').textContent = opts.ok || 'تمام';
+    $('sheetCancel').textContent = opts.cancel || 'إلغاء';
+    el.hidden = false;
+    if(opts.input) setTimeout(function(){ inp.focus(); }, 120);
+  });
+}
+function inp_val(){ return $('sheetInput').hidden ? false : null; }
+function sheetClose(val){
+  $('sheet').hidden = true;
+  var r = sheetResolve;
+  sheetResolve = null;
+  if(r) r(val);
+}
+function askConfirm(text, okLabel){
+  return sheetOpen({ text: text, ok: okLabel || 'تمام', cancel: 'إلغاء' });
+}
+function askText(text, placeholder){
+  return sheetOpen({ text: text, ok: 'حفظ', cancel: 'إلغاء', input: true, password: true, placeholder: placeholder || '' })
+    .then(function(v){ return v; });
+}
+
 /* ---------- api ---------- */
 function api(payload, timeoutMs){
   var ctrl = new AbortController();
@@ -521,13 +556,15 @@ function saveOrder(ev){
 function deleteOrder(){
   if(!S.editing) return;
   var o = S.editing;
-  if(!confirm('تمسح طلب ' + (o.customer || 'بدون اسم') + ' بمبلغ ' + money(o.amount) + ' ج؟')) return;
+  askConfirm('تمسح طلب ' + (o.customer || 'بدون اسم') + ' بمبلغ ' + money(o.amount) + ' ج؟', 'امسح').then(function(yes){
+  if(!yes) return;
   S.orders = S.orders.filter(function(x){ return x.id !== o.id; });
   enqueue({ type:'delete', id:o.id });
   cacheAll();
   render();
   showView('list');
   toast('اتمسح');
+  });
 }
 
 /* ---------- export ---------- */
@@ -593,6 +630,14 @@ function doInstall(){
 
 /* ---------- wiring ---------- */
 function wire(){
+  $('sheetOk').onclick = function(){
+    var inp = $('sheetInput');
+    if(!inp.hidden){ sheetClose((inp.value || '').trim() || null); }
+    else sheetClose(true);
+  };
+  $('sheetCancel').onclick = function(){ sheetClose(inp_val()); };
+  $('sheetInput').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('sheetOk').click(); });
+  document.querySelector('[data-sheet="cancel"]').onclick = function(){ sheetClose(inp_val()); };
   $('gateSetupBtn').onclick = gateSetup;
   $('gateEnterBtn').onclick = gateEnter;
   $('gateCode').addEventListener('keydown', function(e){ if(e.key === 'Enter') gateEnter(); });
@@ -664,19 +709,24 @@ function wire(){
   $('exportBtn').onclick = exportCSV;
 
   $('changeCodeBtn').onclick = function(){
-    var cur = window.prompt('اكتب الكود الحالي');
-    if(!cur) return;
-    var next = window.prompt('الكود الجديد (٤ أرقام على الأقل)');
-    if(!next) return;
-    api({ action:'changecode', code:cur, newCode:next }).then(function(r){
-      if(r.ok){ localStorage.setItem(K.code, next); S.code = next; toast('الكود اتغير ✓'); }
-      else if(r.error === 'bad_code') toast('الكود الحالي غلط');
-      else toast('مش عارف أغيّر الكود دلوقتي');
-    }).catch(function(){ toast('مفيش نت — جرب لما النت يرجع'); });
+    askText('اكتب الكود الحالي', 'الكود الحالي').then(function(cur){
+      if(!cur) return;
+      askText('الكود الجديد (٤ أرقام على الأقل)', 'الكود الجديد').then(function(next){
+        if(!next) return;
+        api({ action:'changecode', code:cur, newCode:next }).then(function(r){
+          if(r.ok){ localStorage.setItem(K.code, next); S.code = next; toast('الكود اتغير ✓'); }
+          else if(r.error === 'bad_code') toast('الكود الحالي غلط');
+          else if(r.error === 'short') toast('الكود قصير');
+          else toast('مش عارف أغيّر الكود دلوقتي');
+        }).catch(function(){ toast('مفيش نت — جرب لما النت يرجع'); });
+      });
+    });
   };
 
   $('logoutBtn').onclick = function(){
-    if(confirm('تخرج من التطبيق؟ الكود هيتشال من الموبايل ده بس، والبيانات على الشيت.')) logout();
+    askConfirm('تخرج من التطبيق؟ الكود هيتشال من الموبايل ده بس، والبيانات على الشيت.', 'خروج').then(function(yes){
+      if(yes) logout();
+    });
   };
 
   window.addEventListener('online', function(){ setOnline(true); refresh(); flushQueue(); });

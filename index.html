@@ -247,6 +247,19 @@
     </button>
   </nav>
 
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-back" data-sheet="cancel"></div>
+    <div class="sheet-card" role="dialog" aria-modal="true">
+      <p class="sheet-text" id="sheetText"></p>
+      <input class="sheet-input" id="sheetInput" type="text" autocomplete="off" hidden>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary" id="sheetOk">امسح</button>
+        <button type="button" class="btn btn-ghost" id="sheetCancel">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 </div>
 
