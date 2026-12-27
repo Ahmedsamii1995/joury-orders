@@ -338,3 +338,10 @@ a{color:var(--wine)}
 .add-area-btn:active{background:var(--cream);border-color:var(--pink)}
 .field-area .select{margin-bottom:0}
 .field-area input[type=text]{margin-top:8px}
+
+/* ---------- plain-language profit share ---------- */
+.calc-3{grid-template-columns:1fr 1fr 1fr;gap:6px}
+.calc-3 span{font-size:10.5px;line-height:1.35}
+.calc-3 b{font-size:15.5px}
+.calc-3 .calc-hi b{font-size:17px}
+.stat-label{line-height:1.25;text-align:center}

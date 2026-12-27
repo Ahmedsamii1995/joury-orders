@@ -556,8 +556,8 @@ function renderList(){
         + (o.payment ? '<span class="pill pill-pay">' + esc(PAY[o.payment] || o.payment) + '</span>' : '')
         + (expOf(o) ? '<span class="pill pill-exp">مصاريف ' + money(expOf(o)) + ' ج</span>' : '')
         + (o.shareType === 'all'
-            ? '<span class="pill pill-all">الربح كله · ' + money(shareOf(o)) + ' ج</span>'
-            : '<span class="pill pill-share">شيرك ' + money(shareOf(o)) + ' ج</span>')
+            ? '<span class="pill pill-all">كسبت ' + money(shareOf(o)) + ' ج · الربح كله</span>'
+            : '<span class="pill pill-share">كسبت ' + money(shareOf(o)) + ' ج</span>')
         + (waNumber(o.phone) ? '<button type="button" class="wa-btn" data-wa="' + esc(o.id) + '" aria-label="واتساب">' + WA_ICON + '<span>واتساب</span></button>' : '')
       + '</div>'
     + '</article>';
@@ -573,12 +573,13 @@ function renderSummary(){
     + row('مصاريف تغليف', money(t.pack) + ' ج.م', '')
     + row('الربح قبل المصاريف', money(t.gross) + ' ج.م', '')
     + row('الربح الصافي', money(t.profit) + ' ج.م', 'hi')
-    + row('شيرك', money(t.share) + ' ج.م', 'hi')
+    + row('اللي كسبته انت', money(t.share) + ' ج.م', 'hi')
+    + row('اللي فضل للمشتل', money(t.profit - t.share) + ' ج.م', '')
     + row('عدد الطلبات', String(t.count), '');
   var hintEl = $('sumHint');
   if(hintEl){
     hintEl.textContent = (t.deliv + t.pack) > 0
-      ? 'الربح الصافي = المبيعات ناقص التكلفة والتوصيل والتغليف. شيرك محسوب على الربح الصافي.'
+      ? 'الربح الصافي = المبيعات ناقص التكلفة والتوصيل والتغليف. اللي كسبته انت + اللي فضل للمشتل = الربح الصافي.'
       : 'مفيش مصاريف متسجلة في الفترة دي، فالربح الصافي = الربح قبل المصاريف.';
   }
 
@@ -692,7 +693,7 @@ function syncChips(){
   $('f_share').placeholder = S.shareType === 'pct' ? 'مثال: 50' : 'مثال: 200';
   if(isAll) $('f_share').value = '';
   $('shareHint').textContent = isAll
-    ? 'الربح كله ليك — شيرك = المبلغ ناقص التكلفة والمصاريف.'
+    ? 'الربح كله ليك — اللي كسبته انت = المبلغ ناقص التكلفة والمصاريف.'
     : 'سيب التكلفة والمصاريف فاضية = صفر، وسيب الشير فاضي = الربح كله ليك.';
 }
 
@@ -709,6 +710,7 @@ function calcPreview(){
             : (S.shareType === 'pct' ? profit * num(sv) / 100 : num(sv));
   $('calcProfit').textContent = money(profit) + ' ج';
   $('calcShare').textContent = money(share) + ' ج';
+  if($('calcRest')) $('calcRest').textContent = money(profit - share) + ' ج';
   var note = $('calcNote');
   if(note){
     if(exp > 0){
@@ -782,14 +784,14 @@ function deleteOrder(){
 
 /* ---------- export ---------- */
 function csvText(){
-  var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','توصيل','تغليف','الربح الصافي','الربح قبل المصاريف','نوع الشير','قيمة الشير','شيري','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
+  var head = ['التاريخ','العميل','الموبايل','المنتج','المبلغ','التكلفة','توصيل','تغليف','الربح الصافي','الربح قبل المصاريف','نوع الشير','قيمة الشير','اللي كسبته انت','اللي فضل للمشتل','تاريخ التسليم','المنطقة','طريقة الدفع','الحالة','ملاحظات'];
   var rows = S.orders.slice().sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); }).map(function(o){
     return [
       o.date, o.customer, o.phone, o.product, o.amount, o.cost,
       num(o.deliveryCost), num(o.packagingCost), profitOf(o), grossOf(o),
       o.shareType === 'all' ? 'الربح كله' : (o.shareType === 'fixed' ? 'مبلغ' : 'نسبة'),
       (o.shareValue === '' ? '' : o.shareValue),
-      shareOf(o), o.deliveryDate, o.area,
+      shareOf(o), profitOf(o) - shareOf(o), o.deliveryDate, o.area,
       PAY[o.payment] || o.payment || '',
       (STATUS[o.status] || STATUS.new).t,
       o.notes
