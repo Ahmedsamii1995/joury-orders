@@ -1,7 +1,7 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
-var BUILD = 'الإصدار 9 — 28/12 01:30';
+var BUILD = 'الإصدار 10 — 28/12 01:32';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
@@ -484,6 +484,11 @@ function inPeriod(o, period){
 }
 
 function passFilters(o){
+  if(S.search && S.search.trim()){
+    var q = S.search.trim().toLowerCase();
+    var hay = ((o.customer||'') + ' ' + (o.phone||'') + ' ' + (o.product||'')).toLowerCase();
+    if(hay.indexOf(q) < 0) return false;
+  }
   if(S.status && o.status !== S.status) return false;
   if(S.area){
     var a = areaOf(o);
