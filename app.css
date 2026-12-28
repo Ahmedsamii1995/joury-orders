@@ -345,3 +345,17 @@ a{color:var(--wine)}
 .calc-3 b{font-size:15.5px}
 .calc-3 .calc-hi b{font-size:17px}
 .stat-label{line-height:1.25;text-align:center}
+
+/* ---------- money split card ---------- */
+.split-card{
+  display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;
+  background:var(--white);border:1px solid var(--line);border-radius:var(--r);
+  padding:14px 10px;box-shadow:var(--shadow);
+}
+.split-col{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.split-col span{font-size:12px;font-weight:700;color:var(--muted)}
+.split-col b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}
+.split-mine b{color:var(--wine)}
+.split-shop b{color:var(--muted)}
+.split-mine{border-inline-end:1px solid var(--line)}
+.pill-shop{background:var(--cream-2);color:var(--muted);border-color:var(--sand);font-variant-numeric:tabular-nums}
