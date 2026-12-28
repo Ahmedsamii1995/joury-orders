@@ -1,11 +1,19 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
-var BUILD = 'الإصدار 10 — 28/12 01:32';
+var BUILD = 'الإصدار 11 — 28/12 04:50';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
-var K = { code:'jf_code', orders:'jf_orders', queue:'jf_queue', synced:'jf_synced' };
+var K = { code:'jf_code', orders:'jf_orders', queue:'jf_queue', synced:'jf_synced', dev:'jf_dev' };
+function deviceId(){
+  var d = localStorage.getItem(K.dev);
+  if(!d){
+    d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2,10);
+    try { localStorage.setItem(K.dev, d); } catch(e) {}
+  }
+  return d;
+}
 
 var STATUS = {
   new:{ t:'جديد', c:'pill-new' },
@@ -285,7 +293,7 @@ function api(payload, timeoutMs){
   return fetch(API, {
     method:'POST',
     headers:{ 'Content-Type':'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(Object.assign({ device: deviceId() }, payload)),
     signal: ctrl.signal,
     cache:'no-store'
   }).then(function(res){
@@ -340,13 +348,14 @@ function startWithCode(code){
 function gateSetup(){
   var a = ($('gateNew').value || '').trim();
   var b = ($('gateNew2').value || '').trim();
-  if(a.length < 4) return ($('gateErr').textContent = 'الكود لازم ٤ أرقام على الأقل');
+  if(a.length < 8) return ($('gateErr').textContent = 'الكود لازم ٨ أرقام على الأقل، عشان محدش يقدر يخمّنه');
   if(a !== b) return ($('gateErr').textContent = 'الكودين مش زي بعض');
   $('gateErr').textContent = '...';
   api({ action:'setcode', code:a }).then(function(r){
     if(r.ok){ toast('الكود اتسجل'); startWithCode(a); }
     else if(r.error === 'already_set'){ $('gateErr').textContent = 'في كود متسجل قبل كده — اكتبه في خانة الدخول'; showGate('enter'); }
-    else if(r.error === 'short'){ $('gateErr').textContent = 'الكود قصير'; }
+    else if(r.error === 'short'){ $('gateErr').textContent = 'الكود لازم ٨ أرقام على الأقل'; }
+    else if(r.error === 'locked'){ $('gateErr').textContent = 'محاولات غلط كتير — جرّب تاني بعد ' + (r.minutes || 60) + ' دقيقة'; }
     else { $('gateErr').textContent = 'مش عارف أحفظ الكود دلوقتي، جرب تاني'; }
   }).catch(function(){
     $('gateErr').textContent = 'مفيش اتصال — جرب تاني والنت شغال';
@@ -1093,12 +1102,14 @@ function wire(){
   tap('changeCodeBtn', function(){
     askText('اكتب الكود الحالي', 'الكود الحالي').then(function(cur){
       if(!cur) return;
-      askText('الكود الجديد (٤ أرقام على الأقل)', 'الكود الجديد').then(function(next){
+      askText('الكود الجديد (٨ أرقام على الأقل)', 'الكود الجديد').then(function(next){
         if(!next) return;
+        if(String(next).length < 8){ toast('الكود الجديد لازم ٨ أرقام على الأقل، عشان محدش يقدر يخمّنه', 5000); return; }
         api({ action:'changecode', code:cur, newCode:next }).then(function(r){
           if(r.ok){ localStorage.setItem(K.code, next); S.code = next; toast('الكود اتغير ✓'); }
           else if(r.error === 'bad_code') toast('الكود الحالي غلط');
-          else if(r.error === 'short') toast('الكود قصير');
+          else if(r.error === 'short') toast('الكود الجديد لازم ٨ أرقام على الأقل', 5000);
+          else if(r.error === 'locked') toast('محاولات غلط كتير — جرّب تاني بعد ' + (r.minutes || 60) + ' دقيقة', 6000);
           else toast('مش عارف أغيّر الكود دلوقتي');
         }).catch(function(){ toast('مفيش نت — جرب لما النت يرجع'); });
       });
