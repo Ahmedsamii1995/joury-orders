@@ -13,6 +13,16 @@ Live: https://ahmedsamii1995.github.io/joury-orders/ (GitHub Pages, branch `main
 ## Data
 Orders live in Ahmed's own Google Sheet (tab `Orders`), through the Apps Script endpoint. The app holds no data of its own; the browser keeps a local copy only for offline use.
 
+## Sales reports (build 12, Jan 1 2027)
+The `المبيعات` tab (view-reports) shows sales by month and by year, computed in the browser from the orders the app already loads (no backend change):
+- month / year toggle, arrows to step between periods, clamped to the first period with an order and to today;
+- revenue, cost, delivery, packaging, net, his share and the nursery's share for the period;
+- comparison with the period before (amount and percent, up or down);
+- a 12-bar month strip for the selected year (tap a bar to open that month), and in year mode a month-by-month list for that year (tap a month to open it);
+- an all-time line at the bottom (first order to last, total orders, revenue, his share).
+
+Cancelled orders are left out, same as the totals elsewhere in the app. Share and nursery rows are rounded so the two add up to the rounded net.
+
 ## Build stamp
 `BUILD` at the top of `app.js` is printed at the bottom of the الحساب tab. Bump it on every deploy.
 
