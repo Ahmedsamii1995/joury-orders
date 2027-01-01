@@ -286,15 +286,35 @@
     <div class="seg" id="repSeg" role="tablist">
       <button class="seg-btn is-on" data-rmode="month" role="tab">بالشهر</button>
       <button class="seg-btn" data-rmode="year" role="tab">بالسنة</button>
+      <button class="seg-btn" data-rmode="range" role="tab">رينج</button>
     </div>
 
-    <div class="rep-nav">
+    <div class="rep-nav" id="repNav">
       <button type="button" id="repPrev" aria-label="الفترة اللي فاتت"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="rep-title">
         <b id="repLabel">—</b>
         <span id="repSub">—</span>
       </div>
       <button type="button" id="repNext" aria-label="الفترة اللي جاية"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+
+    <div class="rep-range" id="repRange" hidden>
+      <div class="rr-row">
+        <span class="rr-lbl">من</span>
+        <select id="rrFromM" class="filter-select rr-sel" aria-label="شهر البداية"></select>
+        <select id="rrFromY" class="filter-select rr-sel rr-year" aria-label="سنة البداية"></select>
+      </div>
+      <div class="rr-row">
+        <span class="rr-lbl">إلى</span>
+        <select id="rrToM" class="filter-select rr-sel" aria-label="شهر النهاية"></select>
+        <select id="rrToY" class="filter-select rr-sel rr-year" aria-label="سنة النهاية"></select>
+      </div>
+      <div class="rr-chips" id="rrChips">
+        <button type="button" class="chip" data-rr="3">آخر ٣ شهور</button>
+        <button type="button" class="chip" data-rr="6">آخر ٦ شهور</button>
+        <button type="button" class="chip" data-rr="12">آخر سنة</button>
+        <button type="button" class="chip" data-rr="year">السنة دي</button>
+      </div>
     </div>
 
     <section class="rep-hero">

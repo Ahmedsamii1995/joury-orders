@@ -423,3 +423,17 @@ a{color:var(--wine)}
 
 .cmp-delta i.cmp-arrow{font-style:normal;margin-inline-end:3px;font-size:10px;vertical-align:1px}
 .rep-nav button svg{display:block}
+
+/* ---------- reports: custom range ---------- */
+.rep-range{
+  display:flex;flex-direction:column;gap:8px;background:var(--white);
+  border:1px solid var(--line);border-radius:var(--r);padding:12px;
+  margin-bottom:12px;box-shadow:var(--shadow);
+}
+.rr-row{display:grid;grid-template-columns:34px 1fr 88px;gap:8px;align-items:center}
+.rr-lbl{font-size:12.5px;font-weight:800;color:var(--wine);text-align:center}
+.rr-sel{height:42px;font-size:14px}
+.rr-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.rr-chips .chip{padding:7px 11px;font-size:12px}
+.rep-empty-note{margin:8px 0 0}
+.rep-nav.is-range{grid-template-columns:1fr}

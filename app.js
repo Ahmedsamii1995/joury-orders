@@ -1,7 +1,7 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
-var BUILD = 'الإصدار 12 — 01/01 18:10';
+var BUILD = 'الإصدار 13 — 01/01 17:55';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
@@ -88,6 +88,8 @@ var S = {
   period2: 'day',
   repMode: 'month',
   repKey: '',
+  repFrom: '',
+  repTo: '',
   area: '',
   status: '',
   search: '',
@@ -770,7 +772,7 @@ function fmtDay(s){
   return pad(d.getDate()) + '/' + pad(d.getMonth()+1);
 }
 
-/* ---------- reports: sales by month and by year ---------- */
+/* ---------- reports: sales by month, by year and by range ---------- */
 var MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 var MONTHS_SHORT = ['ينا','فبر','مار','أبر','ماي','يون','يول','أغس','سبت','أكت','نوف','ديس'];
 
@@ -801,21 +803,57 @@ function keyShift(key, mode, delta){
 }
 function keyYear(key, mode){ return mode === 'year' ? String(key) : String(key).split('-')[0]; }
 
+/* months are counted as y*12 + (m-1) so a range is just two numbers */
+function monthIndex(key){
+  var p = String(key).split('-');
+  return Number(p[0]) * 12 + (Number(p[1]) - 1);
+}
+function keyFromIndex(i){
+  var y = Math.floor(i / 12);
+  var m = ((i % 12) + 12) % 12;
+  return y + '-' + pad(m + 1);
+}
+function rangeLength(from, to){ return monthIndex(to) - monthIndex(from) + 1; }
+function monthsWord(n){
+  if(n === 1) return 'شهر';
+  if(n === 2) return 'شهرين';
+  return n + ' شهور';
+}
+
+function blankTotals(){
+  return { sales:0, cost:0, deliv:0, pack:0, exp:0, gross:0, profit:0, share:0, rest:0, count:0, unset:0, cancelled:0 };
+}
+function addOrder(t, o){
+  if(isCancelled(o)){ t.cancelled++; return; }
+  t.sales += num(o.amount);
+  t.cost += num(o.cost);
+  t.deliv += num(o.deliveryCost);
+  t.pack += num(o.packagingCost);
+  t.exp += expOf(o);
+  t.gross += grossOf(o);
+  t.profit += profitOf(o);
+  t.share += shareOf(o);
+  if(!shareSet(o)) t.unset++;
+  t.count++;
+}
 function periodReport(key, mode){
-  var t = { sales:0, cost:0, deliv:0, pack:0, exp:0, gross:0, profit:0, share:0, rest:0, count:0, unset:0, cancelled:0 };
+  var t = blankTotals();
   S.orders.forEach(function(o){
     if(orderKey(o, mode) !== key) return;
-    if(isCancelled(o)){ t.cancelled++; return; }
-    t.sales += num(o.amount);
-    t.cost += num(o.cost);
-    t.deliv += num(o.deliveryCost);
-    t.pack += num(o.packagingCost);
-    t.exp += expOf(o);
-    t.gross += grossOf(o);
-    t.profit += profitOf(o);
-    t.share += shareOf(o);
-    if(!shareSet(o)) t.unset++;
-    t.count++;
+    addOrder(t, o);
+  });
+  t.rest = t.profit - t.share;
+  return t;
+}
+function rangeReport(from, to){
+  var t = blankTotals();
+  var a = monthIndex(from), b = monthIndex(to);
+  S.orders.forEach(function(o){
+    var k = orderKey(o, 'month');
+    if(!k) return;
+    var i = monthIndex(k);
+    if(i < a || i > b) return;
+    addOrder(t, o);
   });
   t.rest = t.profit - t.share;
   return t;
@@ -838,19 +876,56 @@ function defaultReportKey(mode){
   return (r.max > c) ? c : r.max;
 }
 
+/* the newest month with orders, never past this month: the anchor for quick spans */
+function rangeAnchor(){
+  var r = dataRange('month'), c = curKey('month');
+  return (r.max && r.max < c) ? r.max : c;
+}
+
+/* a sensible default span: the three months up to the anchor */
+function defaultRange(){
+  var r = dataRange('month');
+  var to = rangeAnchor();
+  var from = keyFromIndex(monthIndex(to) - 2);
+  if(r.min && from < r.min) from = r.min;
+  return { from: from, to: to };
+}
+
 function switchReportMode(mode){
   if(mode === S.repMode) return;
   var fromMode = S.repMode || 'month';
-  var y = keyYear(S.repKey || defaultReportKey(fromMode), fromMode);
+  if(mode === 'range'){
+    var d;
+    if(fromMode === 'year'){
+      var y = S.repKey || curKey('year');
+      d = { from: y + '-01', to: y + '-12' };
+      var cm = curKey('month');
+      if(d.to > cm) d.to = cm;
+      if(d.from > d.to) d.from = d.to;
+    }else{
+      var k = S.repKey || defaultReportKey('month');
+      d = { from: keyFromIndex(monthIndex(k) - 2), to: k };
+      var r = dataRange('month');
+      if(r.min && d.from < r.min) d.from = r.min;
+    }
+    S.repMode = 'range';
+    S.repFrom = d.from;
+    S.repTo = d.to;
+    return;
+  }
+  var y2 = keyYear(S.repKey || defaultReportKey(fromMode), fromMode);
+  if(fromMode === 'range'){
+    y2 = String(S.repTo || '').split('-')[0] || y2;
+  }
   S.repMode = mode;
-  if(mode === 'year'){ S.repKey = y; return; }
+  if(mode === 'year'){ S.repKey = y2; return; }
   var best = '', c = curKey('month');
   S.orders.forEach(function(o){
     var k = orderKey(o, 'month');
-    if(!k || k.split('-')[0] !== y) return;
+    if(!k || k.split('-')[0] !== y2) return;
     if(k > best) best = k;
   });
-  if(!best) best = y + '-01';
+  if(!best) best = y2 + '-01';
   if(best > c) best = c;
   S.repKey = best;
 }
@@ -880,35 +955,15 @@ function cmpRow(label, curV, prevV, prevCount){
     + chip + '</div>';
 }
 
-function renderReports(){
-  if(!$('view-reports')) return;
-  var mode = S.repMode || 'month';
-  if(!S.repKey) S.repKey = defaultReportKey(mode);
-  var key = S.repKey;
-  var t = periodReport(key, mode);
-  var prevKey = keyShift(key, mode, -1);
-  var p = periodReport(prevKey, mode);
-  var rng = dataRange(mode);
-  var nowKey = curKey(mode);
-
-  document.querySelectorAll('#repSeg .seg-btn').forEach(function(b){
-    b.classList.toggle('is-on', b.dataset.rmode === mode);
-  });
-
-  $('repLabel').textContent = keyLabel(key, mode);
-  $('repSub').textContent = t.count
-    ? (t.count + ' طلب' + (t.cancelled ? ' · ' + t.cancelled + ' ملغي' : ''))
-    : 'مفيش طلبات';
+/* the parts every mode shares: the two headline numbers, the comparison, the table */
+function paintTotals(t, p, labelText, subText, cmpHead){
+  $('repLabel').textContent = labelText;
+  $('repSub').textContent = subText;
   $('repSales').innerHTML = money(t.sales) + '<small>ج.م</small>';
   $('repShare').innerHTML = money(t.share) + '<small>ج.م</small>';
-  $('repPrev').disabled = !rng.min || key <= rng.min;
-  $('repNext').disabled = key >= nowKey;
-
-  var prevWord = (mode === 'year') ? 'السنة اللي فاتت' : 'الشهر اللي فاته';
-  $('repCmp').innerHTML = '<div class="cmp-head">مقارنة بـ ' + esc(keyLabel(prevKey, mode)) + ' — ' + prevWord + '</div>'
+  $('repCmp').innerHTML = '<div class="cmp-head">' + cmpHead + '</div>'
     + cmpRow('المبيعات', t.sales, p.sales, p.count)
     + cmpRow('اللي كسبته انت', t.share, p.share, p.count);
-
   var shareShown = Math.round(t.share);
   var restShown = Math.round(t.profit) - shareShown;
   $('repTable').innerHTML = t.count ? ''
@@ -922,6 +977,65 @@ function renderReports(){
     + row('عدد الطلبات', String(t.count), '')
     : '';
   $('repTable').hidden = !t.count;
+}
+
+function setReportNote(text){
+  $('repNote').textContent = text || '';
+  $('repNote').hidden = !text;
+}
+
+function renderAllTimeLine(){
+  var all = { sales:0, share:0, count:0, first:'', last:'' };
+  S.orders.forEach(function(o){
+    if(isCancelled(o)) return;
+    var d = parseDay(o.date);
+    if(!d) return;
+    var k = isoDate(d);
+    all.sales += num(o.amount);
+    all.share += shareOf(o);
+    all.count++;
+    if(!all.first || k < all.first) all.first = k;
+    if(!all.last || k > all.last) all.last = k;
+  });
+  $('repAll').textContent = all.count
+    ? 'من أول طلب (' + fmtFull(all.first) + ') لآخر طلب (' + fmtFull(all.last) + '): '
+      + all.count + ' طلب · مبيعات ' + money(all.sales) + ' ج · اللي كسبته ' + money(all.share) + ' ج'
+    : 'لسه مفيش طلبات مسجلة.';
+}
+
+function renderReports(){
+  if(!$('view-reports')) return;
+  var mode = S.repMode || 'month';
+  document.querySelectorAll('#repSeg .seg-btn').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.rmode === mode);
+  });
+  if($('repPrev')) $('repPrev').hidden = (mode === 'range');
+  if($('repNext')) $('repNext').hidden = (mode === 'range');
+  if($('repNav')) $('repNav').classList.toggle('is-range', mode === 'range');
+  if($('repRange')) $('repRange').hidden = (mode !== 'range');
+  if(mode === 'range') renderRangeView();
+  else renderPeriodView(mode);
+  renderAllTimeLine();
+}
+
+function renderPeriodView(mode){
+  if(!S.repKey) S.repKey = defaultReportKey(mode);
+  var key = S.repKey;
+  var t = periodReport(key, mode);
+  var prevKey = keyShift(key, mode, -1);
+  var p = periodReport(prevKey, mode);
+  var rng = dataRange(mode);
+  var nowKey = curKey(mode);
+
+  $('repPrev').disabled = !rng.min || key <= rng.min;
+  $('repNext').disabled = key >= nowKey;
+
+  var prevWord = (mode === 'year') ? 'السنة اللي فاتت' : 'الشهر اللي فاته';
+  var subText = t.count
+    ? (t.count + ' طلب' + (t.cancelled ? ' · ' + t.cancelled + ' ملغي' : ''))
+    : 'مفيش طلبات';
+  paintTotals(t, p, keyLabel(key, mode), subText,
+    'مقارنة بـ ' + esc(keyLabel(prevKey, mode)) + ' — ' + prevWord);
 
   var note = '';
   if(!t.count){
@@ -930,8 +1044,7 @@ function renderReports(){
   }else if(t.unset){
     note = t.unset + ' طلب في الفترة دي من غير شير — الربح كله بيتحسبلك.';
   }
-  $('repNote').textContent = note;
-  $('repNote').hidden = !note;
+  setReportNote(note);
 
   if(mode === 'month'){
     $('repBars').hidden = false;
@@ -969,23 +1082,87 @@ function renderReports(){
     }
     $('repMonths').innerHTML = '<h3>شهور سنة ' + key + '</h3><div class="area-list">' + rowsHtml + '</div>';
   }
+}
 
-  var all = { sales:0, share:0, count:0, first:'', last:'' };
-  S.orders.forEach(function(o){
-    if(isCancelled(o)) return;
-    var d = parseDay(o.date);
-    if(!d) return;
-    var k = isoDate(d);
-    all.sales += num(o.amount);
-    all.share += shareOf(o);
-    all.count++;
-    if(!all.first || k < all.first) all.first = k;
-    if(!all.last || k > all.last) all.last = k;
+function fillRangeSelects(){
+  var r = dataRange('month');
+  var nowY = new Date().getFullYear();
+  var minY = r.min ? Number(String(r.min).split('-')[0]) : nowY;
+  var maxY = nowY;
+  var fy = Number(String(S.repFrom).split('-')[0]), ty = Number(String(S.repTo).split('-')[0]);
+  if(fy < minY) minY = fy;
+  if(ty > maxY) maxY = ty;
+  var yOpts = '';
+  for(var y = maxY; y >= minY; y--) yOpts += '<option value="' + y + '">' + y + '</option>';
+  var mOpts = '';
+  for(var m = 0; m < 12; m++) mOpts += '<option value="' + pad(m + 1) + '">' + MONTHS[m] + '</option>';
+  [['rrFromM', mOpts, String(S.repFrom).split('-')[1]],
+   ['rrFromY', yOpts, String(S.repFrom).split('-')[0]],
+   ['rrToM', mOpts, String(S.repTo).split('-')[1]],
+   ['rrToY', yOpts, String(S.repTo).split('-')[0]]].forEach(function(cfg){
+    var el = $(cfg[0]);
+    if(!el) return;
+    if(el.getAttribute('data-sig') !== cfg[1]){
+      el.innerHTML = cfg[1];
+      el.setAttribute('data-sig', cfg[1]);
+    }
+    el.value = cfg[2];
   });
-  $('repAll').textContent = all.count
-    ? 'من أول طلب (' + fmtFull(all.first) + ') لآخر طلب (' + fmtFull(all.last) + '): '
-      + all.count + ' طلب · مبيعات ' + money(all.sales) + ' ج · اللي كسبته ' + money(all.share) + ' ج'
-    : 'لسه مفيش طلبات مسجلة.';
+}
+
+function renderRangeView(){
+  if(!S.repFrom || !S.repTo){
+    var d0 = defaultRange();
+    S.repFrom = d0.from;
+    S.repTo = d0.to;
+  }
+  if(monthIndex(S.repFrom) > monthIndex(S.repTo)){
+    var sw = S.repFrom; S.repFrom = S.repTo; S.repTo = sw;
+  }
+  fillRangeSelects();
+
+  var len = rangeLength(S.repFrom, S.repTo);
+  var t = rangeReport(S.repFrom, S.repTo);
+  var prevFrom = keyFromIndex(monthIndex(S.repFrom) - len);
+  var prevTo = keyFromIndex(monthIndex(S.repFrom) - 1);
+  var p = rangeReport(prevFrom, prevTo);
+
+  var labelText = (len === 1)
+    ? keyLabel(S.repFrom, 'month')
+    : ('من ' + keyLabel(S.repFrom, 'month') + ' لـ ' + keyLabel(S.repTo, 'month'));
+  var subText = monthsWord(len) + ' · ' + (t.count ? t.count + ' طلب' : 'مفيش طلبات');
+  var prevText = (len === 1)
+    ? keyLabel(prevFrom, 'month')
+    : (keyLabel(prevFrom, 'month') + ' – ' + keyLabel(prevTo, 'month'));
+  paintTotals(t, p, labelText, subText,
+    'مقارنة بـ ' + monthsWord(len) + ' قبل كده (' + esc(prevText) + ')');
+
+  var note = '';
+  if(!t.count){
+    note = 'مفيش طلبات مسجلة في الفترة دي.';
+    if(t.cancelled) note += ' فيه ' + t.cancelled + ' طلب ملغي مش داخل في الحساب.';
+  }else if(t.unset){
+    note = t.unset + ' طلب في الفترة دي من غير شير — الربح كله بيتحسبلك.';
+  }
+  setReportNote(note);
+
+  $('repBars').hidden = true;
+  $('repMonths').hidden = false;
+  var rowsHtml = '', empty = 0;
+  for(var i = monthIndex(S.repFrom); i <= monthIndex(S.repTo); i++){
+    var k = keyFromIndex(i);
+    var mt = periodReport(k, 'month');
+    if(!mt.count){ empty++; continue; }
+    rowsHtml += '<button type="button" class="area-row rep-mrow" data-m="' + k + '">'
+      + '<span class="area-name">' + MONTHS[Number(k.split('-')[1]) - 1] + ' ' + k.split('-')[0]
+        + '<small>' + mt.count + ' طلب</small></span>'
+      + '<span class="area-nums"><b>' + money(mt.sales) + ' ج</b><small>معايا ' + money(mt.share) + ' ج</small></span>'
+    + '</button>';
+  }
+  $('repMonths').innerHTML = '<h3>شهور الفترة</h3><div class="area-list">'
+    + (rowsHtml || '<p class="muted">مفيش شهور فيها طلبات في الفترة دي.</p>')
+    + '</div>'
+    + (empty ? '<p class="hint rep-empty-note">وفيه ' + monthsWord(empty) + ' في الفترة من غير طلبات.</p>' : '');
 }
 
 /* ---------- views ---------- */
@@ -1262,6 +1439,35 @@ function wire(){
     switchReportMode(b.dataset.rmode);
     renderReports();
   };
+  var repRange = $('repRange');
+  if(repRange) repRange.onchange = function(e){
+    if(!e.target || !e.target.id) return;
+    var fm = $('rrFromM').value, fy = $('rrFromY').value;
+    var tm = $('rrToM').value, ty = $('rrToY').value;
+    if(!fm || !fy || !tm || !ty) return;
+    S.repFrom = fy + '-' + fm;
+    S.repTo = ty + '-' + tm;
+    if(monthIndex(S.repFrom) > monthIndex(S.repTo)){
+      var sw = S.repFrom; S.repFrom = S.repTo; S.repTo = sw;
+    }
+    renderReports();
+  };
+  if(repRange) repRange.onclick = function(e){
+    var b = e.target.closest('[data-rr]');
+    if(!b) return;
+    var v = b.dataset.rr;
+    var anchor = rangeAnchor();
+    if(v === 'year'){
+      S.repFrom = new Date().getFullYear() + '-01';
+      S.repTo = anchor;
+      if(monthIndex(S.repFrom) > monthIndex(S.repTo)) S.repFrom = S.repTo;
+    }else{
+      var n = Number(v) || 3;
+      S.repTo = anchor;
+      S.repFrom = keyFromIndex(monthIndex(anchor) - (n - 1));
+    }
+    renderReports();
+  };
   tap('repPrev', function(){ S.repKey = keyShift(S.repKey, S.repMode, -1); renderReports(); });
   tap('repNext', function(){ S.repKey = keyShift(S.repKey, S.repMode, 1); renderReports(); });
   var repBars = $('repBars');
@@ -1384,7 +1590,7 @@ function boot(){
   setOnline(navigator.onLine !== false);
 
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('./sw.js?v=14').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=15').catch(function(){});
     var reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', function(){
       if(reloaded) return;

@@ -1,4 +1,4 @@
-const CACHE = 'joury-orders-v14';
+const CACHE = 'joury-orders-v15';
 const PREFIX = 'joury-orders-';
 const SHELL = [
   './', './index.html', './app.css', './app.js',
