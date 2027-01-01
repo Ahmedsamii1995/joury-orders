@@ -155,34 +155,57 @@ function fmtStamp_(v) {
   return str_(v);
 }
 
+function orderFromRow_(r) {
+  return {
+    id: str_(r[0]),
+    date: fmtDay_(r[1]),
+    customer: str_(r[2]),
+    phone: str_(r[3]),
+    product: str_(r[4]),
+    amount: num_(r[5]),
+    cost: num_(r[6]),
+    shareType: str_(r[7]) || 'pct',
+    shareValue: r[8] === '' || r[8] === null || r[8] === undefined ? '' : num_(r[8]),
+    deliveryDate: fmtDay_(r[9]),
+    area: str_(r[10]),
+    payment: str_(r[11]),
+    status: str_(r[12]) || 'new',
+    notes: str_(r[13]),
+    createdAt: fmtStamp_(r[14]),
+    updatedAt: fmtStamp_(r[15]),
+    deliveryCost: num_(r[16]),
+    packagingCost: num_(r[17])
+  };
+}
+
 function readAll_(sh) {
   var values = sh.getDataRange().getValues();
   var rows = [];
   for (var i = 1; i < values.length; i++) {
-    var r = values[i];
-    if (!str_(r[0])) continue;
-    rows.push({
-      id: str_(r[0]),
-      date: fmtDay_(r[1]),
-      customer: str_(r[2]),
-      phone: str_(r[3]),
-      product: str_(r[4]),
-      amount: num_(r[5]),
-      cost: num_(r[6]),
-      shareType: str_(r[7]) || 'pct',
-      shareValue: r[8] === '' || r[8] === null || r[8] === undefined ? '' : num_(r[8]),
-      deliveryDate: fmtDay_(r[9]),
-      area: str_(r[10]),
-      payment: str_(r[11]),
-      status: str_(r[12]) || 'new',
-      notes: str_(r[13]),
-      createdAt: fmtStamp_(r[14]),
-      updatedAt: fmtStamp_(r[15]),
-      deliveryCost: num_(r[16]),
-      packagingCost: num_(r[17])
-    });
+    if (!str_(values[i][0])) continue;
+    rows.push(orderFromRow_(values[i]));
   }
   return rows;
+}
+
+/**
+ * Add an order, but never the same one twice.
+ * The id is created by the app and stays with the order, so a queued order that
+ * gets sent again (a retry after a lost response, a second device, an older
+ * cached copy of the app) must land on the row it already has, not on a new one.
+ */
+function appendOrder_(sh, o) {
+  var existing = findRow_(sh, str_(o.id));
+  if (existing > 0) {
+    var vals = sh.getRange(existing, 1, 1, COLS).getValues()[0];
+    return { order: orderFromRow_(vals), duplicate: true };
+  }
+  o.createdAt = nowISO_();
+  var row = sh.getLastRow() + 1;
+  var rng = sh.getRange(row, 1, 1, COLS);
+  rng.setNumberFormat('@');
+  rng.setValues([rowOf_(o, o.createdAt)]);
+  return { order: o, duplicate: false };
 }
 
 function rowOf_(o, createdAt) {
@@ -290,12 +313,8 @@ function handle_(body) {
       if (!str_(o.id)) {
         o.id = 'o' + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36);
       }
-      o.createdAt = nowISO_();
-      var row = sh.getLastRow() + 1;
-      var rng = sh.getRange(row, 1, 1, COLS);
-      rng.setNumberFormat('@');
-      rng.setValues([rowOf_(o, o.createdAt)]);
-      return out_({ ok: true, order: o });
+      var added = appendOrder_(sh, o);
+      return out_({ ok: true, order: added.order, duplicate: added.duplicate });
     }
 
     if (action === 'update') {

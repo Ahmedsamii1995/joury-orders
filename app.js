@@ -1,7 +1,7 @@
 /* Joury Flower — دفتر الطلبات
    Static app + Google Sheet (through the Apps Script web app). */
 
-var BUILD = 'الإصدار 13 — 01/01 17:55';
+var BUILD = 'الإصدار 14 — 01/01 22:05';
 var API = 'https://script.google.com/macros/s/AKfycbwVMT7c5MjCx4yXh6b367JdLnsO3SiXEi6d4K8pNMQXLzMRoeCHZKIz4BV9wkWDFut4/exec';
 var SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ig8_Mqr3rw928QnhyWdmKgktYIBoot9M03KijmO5iKA/edit';
 
@@ -99,7 +99,8 @@ var S = {
   formStatus: 'new',
   waOrder: null,
   installEvt: null,
-  busy: false
+  busy: false,
+  flushing: false
 };
 
 /* ---------- tiny helpers ---------- */
@@ -451,6 +452,10 @@ function enqueue(item){
 
 function flushQueue(){
   if(!S.code || !S.queue.length) return;
+  // one write in flight at a time: opening the app, coming back online and a
+  // background sync can all land here at once, and sending the same queued
+  // order twice is what used to save it twice.
+  if(S.flushing) return;
   if(navigator.onLine === false) { setOnline(false); return; }
   var item = S.queue[0];
   var payload;
@@ -458,7 +463,9 @@ function flushQueue(){
   else if(item.type === 'update') payload = { action:'update', code:S.code, order:item.order };
   else payload = { action:'delete', code:S.code, id:item.id };
 
+  S.flushing = true;
   api(payload, 25000).then(function(r){
+    S.flushing = false;
     if(r.ok){
       if(item.type === 'add' && r.order && r.order.id && r.order.id !== item.order.id){
         var o = S.orders.find(function(x){ return x.id === item.order.id; });
@@ -478,6 +485,7 @@ function flushQueue(){
       setOnline(false);
     }
   }).catch(function(){
+    S.flushing = false;
     setOnline(false);
   });
 }
@@ -1590,7 +1598,7 @@ function boot(){
   setOnline(navigator.onLine !== false);
 
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('./sw.js?v=15').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=16').catch(function(){});
     var reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', function(){
       if(reloaded) return;

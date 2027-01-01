@@ -32,5 +32,10 @@ Cancelled orders are left out, same as the totals elsewhere in the app. Share an
 2. If `backend/Code.gs` changed: paste it into the Apps Script editor, save, then Deploy → Manage deployments → Edit → New version. The web app URL stays the same.
 3. The service worker is network-first for HTML/JS/CSS, so a phone picks up the new build on the next open.
 
+## One order, one row (build 14, Jan 1 2027)
+A queued order could be POSTed more than once: `flushQueue` had no in-flight guard, and opening the app / coming back online / a background sync all call it, so two requests could carry the same queued order. The Apps Script `add` then appended a second row with the same id.
+- Client: `S.flushing` makes the queue single-flight — one write in flight, the next item goes after it answers.
+- Backend: `appendOrder_` checks the id first; if the row is already there it returns it with `duplicate: true` instead of appending. A retried or double-sent order can never become a second row, including from an older cached copy of the app.
+
 ## Access
 A passcode set by the owner on first open (hashed in Script Properties). Failed attempts are throttled server side.
